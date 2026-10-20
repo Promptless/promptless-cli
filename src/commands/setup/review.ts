@@ -7,8 +7,10 @@ import type { Session } from './login'
 import { SetupError, answered, done, note, step } from './output'
 
 // Screen 5: preview the promptless.yaml change with a dry run, confirm it
-// (Cancel listed first), and apply it. The runtime writes the file in the
-// organization's knowledge-base repository; nothing is written locally.
+// (Cancel listed first), and apply it. Without a TTY, setup applies without
+// asking, because the flags of the run are the consent. The runtime writes
+// the file in the organization's knowledge-base repository; nothing is
+// written locally.
 
 export function buildApplyRequest(
   docs: DocsChoice,
@@ -84,27 +86,7 @@ function indent(text: string): string {
     .join('\n')
 }
 
-/**
- * Screen 5: review and apply the doc collection and trigger.
- *
- * @throws SetupError when the user cancels or the runtime rejects the change.
- */
-export async function reviewAndApply(
-  session: Session,
-  docs: DocsChoice,
-  sourceRepos: string[],
-  triggerOn: PrLifecycleEvent[],
-): Promise<ApplyResponse> {
-  step(5, 'Review')
-
-  const preview = await apply(session, buildApplyRequest(docs, sourceRepos, triggerOn, true))
-  if (!preview.changed) {
-    done('promptless.yaml already has this collection and trigger. Nothing to change.')
-    return preview
-  }
-
-  note('promptless.yaml after this change:')
-  process.stderr.write(`${indent(preview.yaml)}\n`)
+async function confirmApply(): Promise<void> {
   const choice = answered(
     await selectOne<'cancel' | 'apply'>({
       message: 'Apply this change?',
@@ -117,6 +99,32 @@ export async function reviewAndApply(
   if (choice === 'cancel') {
     throw new SetupError('cancelled', 'Nothing was changed. Run `promptless setup` again when you are ready.')
   }
+}
+
+/**
+ * Screen 5: review and apply the doc collection and trigger.
+ *
+ * @param interactive False without a TTY: apply without asking.
+ * @throws SetupError when the user cancels or the runtime rejects the change.
+ */
+export async function reviewAndApply(
+  session: Session,
+  docs: DocsChoice,
+  sourceRepos: string[],
+  triggerOn: PrLifecycleEvent[],
+  interactive: boolean,
+): Promise<ApplyResponse> {
+  step(5, 'Review')
+
+  const preview = await apply(session, buildApplyRequest(docs, sourceRepos, triggerOn, true))
+  if (!preview.changed) {
+    done('promptless.yaml already has this collection and trigger. Nothing to change.')
+    return preview
+  }
+
+  note('promptless.yaml after this change:')
+  process.stderr.write(`${indent(preview.yaml)}\n`)
+  if (interactive) await confirmApply()
 
   const result = await apply(session, buildApplyRequest(docs, sourceRepos, triggerOn, false))
   done(

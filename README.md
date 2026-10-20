@@ -53,7 +53,7 @@ Run `promptless --help` for the command list and `promptless <command> --help` f
 
 ### `setup`
 
-`promptless setup` connects a GitHub organization to Promptless and starts keeping one documentation repository current from merged pull requests. Run it in an interactive terminal, ideally from a clone of a repository whose merges should update the docs:
+`promptless setup` connects a GitHub organization to Promptless and starts keeping one documentation repository current from merged pull requests. Run it from a clone of a repository whose merges should update the docs:
 
 ```sh
 npx -y @promptless/cli@latest setup
@@ -61,7 +61,7 @@ npx -y @promptless/cli@latest setup
 
 The command runs these steps in order:
 
-1. **Sign in.** Setup reuses the saved API key when it still works. Otherwise it opens the sign-in page in your browser and waits for the key, as `promptless login` does.
+1. **Sign in.** Setup reuses the saved API key when it still works for the email and organization you asked for. Otherwise it asks for your email, prefilled from `git config user.email`, and Promptless emails an 8-digit code to it. Setup asks for the code and signs you in. Each code allows 5 tries, and 10 wrong codes in a row, across codes, lock the email out of sign-in codes for an hour. A new email gets a new account and organization. An account that administers several organizations picks one. An account with two-factor authentication or enterprise SSO signs in on the Promptless sign-in page instead, as `promptless login` does.
 2. **Connect GitHub.** When the organization has no GitHub App installation, setup opens the install page and checks every 3 seconds until the installation arrives, for up to 30 minutes. Choose "I can't connect right now" to stop; nothing is changed.
 3. **Find your documentation.** Setup reads the `origin` remote of the current directory, asks Promptless which installed repository holds the docs, and preselects the best match.
 4. **Choose source repositories.** Pick the repositories whose merged pull requests update the docs. The current directory's repository is preselected.
@@ -70,25 +70,38 @@ The command runs these steps in order:
 
 | Flag | Effect |
 | --- | --- |
-| `--org <id>` | Run against this organization. When the saved key belongs to another organization, setup signs in again with this organization preselected on the sign-in page. |
+| `--email <address>` | Sign in with this email instead of asking. |
+| `--code <digits>` | The 8-digit code from the sign-in email, instead of asking. Needs `--email`. |
+| `--org <id>` | Run against this organization. An account that administers several organizations names one here instead of choosing from a list. |
+| `--org-name <name>` | Name the organization that setup creates for a new account. The default is the work-email domain (`dev@acme.com` gives `Acme`), else the owner in the git remote, else the part of the email before the `@`. |
+| `--browser` | Sign in on the Promptless sign-in page instead of with an emailed code. Not with `--email` or `--code`. |
 | `--docs-repo <owner/repo>` | Use this documentation repository instead of asking. |
 | `--source-repo <owner/repo>` | Watch this repository instead of asking. Repeat the flag for several repositories. |
 | `--trigger-on <event>` | The pull request events that update the docs: `opened`, `first_approval`, `merge`, or `updated`. Repeat the flag or separate events with commas. The default is `merge`. |
 | `--backfill` | Run on the last 7 days of merged pull requests without asking. |
-| `--new-account` | Open the sign-up page instead of the sign-in page. |
 | `--no-browser` | Print links instead of opening them. |
 
 **What setup writes.** Setup writes nothing to the current repository. Promptless adds one doc collection and one `github_pr` trigger with an explicit repository list to `promptless.yaml` in your organization's Promptless knowledge-base repository. The only local file setup writes is the API key in the `promptless login` config file.
 
 **Running setup again.** Setup skips every step that is already done: a working saved key, an existing GitHub installation, an existing doc collection and pull request trigger, and completed onboarding. A second run on a finished organization changes nothing and prints the dashboard link. To watch more repositories, run it again with `--source-repo`.
 
-**Errors.** Setup exits `0` when it finishes, `1` when it stops, and `2` for an argument error. Every stop also prints one line on stderr that a script can parse:
+**Without a terminal.** When stdin or stderr is not a terminal, as under a coding agent, setup never prompts. A run that needs an answer it cannot ask for prints what it needs and a `Next:` line on stdout with the exact command to run, and exits `3`. The command keeps every flag of the run and adds the missing one. It drops `--email` and `--code` once the key is saved. The first run sends the code:
+
+```
+$ npx -y @promptless/cli@latest setup --email agent@acme.com --docs-repo acme/docs --source-repo acme/api
+Sent an 8-digit code to agent@acme.com. It expires in 10 minutes.
+Next: npx -y @promptless/cli@latest setup --email agent@acme.com --docs-repo acme/docs --source-repo acme/api --code <code>
+```
+
+The second run checks the code, saves the key, and continues. It pauses again when the GitHub App is not installed, after it prints the install link, and at a choice with more than one answer and no flag: the organization (`--org`), the documentation repository (`--docs-repo`), or the source repositories (`--source-repo`). A choice with exactly one answer uses it. An expired code pauses with the command minus `--code`, which sends a new code. Review applies without asking, because the flags are the consent. A backfill runs only with `--backfill`.
+
+**Errors.** Setup exits `0` when it finishes, `1` when it stops, `2` for an argument error, and `3` when it pauses. Every stop also prints one line on stderr that a script can parse; a pause prints none:
 
 ```
 promptless-error: {"code":"github_not_connected","message":"..."}
 ```
 
-The codes are listed in `src/lib/errors.ts`. Codes are only ever added. Without an interactive terminal, setup exits `1` with the code `interactive_terminal_required`.
+The codes are listed in `src/lib/errors.ts`. Codes are only ever added.
 
 `PROMPTLESS_API_BASE_URL` and `PROMPTLESS_APP_BASE_URL` point setup at a local runtime and dashboard.
 

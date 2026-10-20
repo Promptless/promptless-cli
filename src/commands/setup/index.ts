@@ -3,7 +3,7 @@ import { emitError } from '../../lib/errors'
 import type { ErrorLine } from '../../lib/errors'
 import { readOriginGitHubRepo } from '../../lib/git-remote'
 import { parseSetupArgs } from './args'
-import type { SetupFlags } from './args'
+import type { SetupArg, SetupFlags } from './args'
 import { offerBackfill } from './backfill'
 import { completeSetup } from './complete'
 import { findDocsRepo } from './docs'
@@ -11,6 +11,7 @@ import { buildExitBlock, renderExitBlock } from './exit'
 import { connectGitHub } from './github'
 import { signIn } from './login'
 import { SetupError, done, step } from './output'
+import { SetupPause, renderPause } from './pause'
 import { reviewAndApply } from './review'
 import { chooseSourceRepos } from './sources'
 
@@ -20,8 +21,16 @@ usage:
   promptless setup [options]
 
 options:
-  --org <id>                Run against this organization. The sign-in page picks it
-                            when the saved key belongs to another one.
+  --email <address>         Sign in with this email instead of asking. Setup emails
+                            an 8-digit code to it.
+  --code <digits>           The code from that email. Needs --email.
+  --org <id>                Run against this organization. Names one when your
+                            account administers several.
+  --org-name <name>         Name the organization setup creates for a new account.
+                            Default: the work-email domain, else the git remote
+                            owner, else the email's local part.
+  --browser                 Sign in on the Promptless sign-in page instead of with an
+                            emailed code. Not with --email or --code.
   --docs-repo <owner/repo>  Use this documentation repository instead of asking.
   --source-repo <owner/repo>
                             Update the docs when a pull request merges here. Repeat for
@@ -31,7 +40,6 @@ options:
                             Default: merge.
   --backfill                Run Promptless on the last 7 days of merged pull requests
                             without asking.
-  --new-account             Open the sign-up page instead of sign-in.
   --no-browser              Print links instead of opening them.
   -h, --help                Show this help
 
@@ -42,6 +50,11 @@ description:
   on the source repositories you choose. Completes onboarding, which starts the
   free trial, and can run Promptless on recent merged pull requests.
 
+  Sign-in emails an 8-digit code and creates the account and organization when
+  the email has none. Ten wrong codes in a row lock the email out of codes for
+  an hour. Accounts with two-factor authentication or enterprise SSO sign in on
+  the Promptless sign-in page.
+
   promptless.yaml lives in your organization's Promptless knowledge-base
   repository and is written by Promptless. Setup writes nothing to the current
   repository; the only local file it writes is the API key in the config file
@@ -49,14 +62,22 @@ description:
 
   Running setup again skips every step that is already done.
 
-  Setup needs an interactive terminal. Every fatal error also prints one line
-  on stderr: promptless-error: {"code": "...", "message": "..."}
+  Without an interactive terminal, setup never prompts. When a run needs an
+  answer it cannot ask for (the email, the code, the GitHub App install, or a
+  choice with more than one answer), it prints what it needs and a line
+  Next: <command> on stdout with the exact command to run, and exits 3. The
+  review applies without asking, and a backfill runs only with --backfill.
+
+  Every fatal error also prints one line on stderr:
+  promptless-error: {"code": "...", "message": "..."}
 
 exit codes:
   0   setup finished
   1   setup stopped: declined, cancelled, or failed
   2   argument error
+  3   setup paused: run the Next: command
 `
+
 
 function errorLineFor(err: unknown): ErrorLine {
   if (err instanceof SetupError) return { code: err.code, message: err.message }
@@ -73,7 +94,12 @@ function fail(err: unknown): never {
   process.exit(line.code === 'bad_arguments' ? 2 : 1)
 }
 
-async function runScreens(flags: SetupFlags): Promise<void> {
+interface RunState {
+  /** True once a working key is saved, so a pause drops `--email` and `--code`. */
+  signedIn: boolean
+}
+
+async function runScreens(flags: SetupFlags, interactive: boolean, state: RunState): Promise<void> {
   process.stderr.write(
     'Promptless setup\n' +
       '  Keeps your documentation current from merged pull requests. About three minutes.\n' +
@@ -81,10 +107,20 @@ async function runScreens(flags: SetupFlags): Promise<void> {
   )
   const cwdRepo = readOriginGitHubRepo()
 
-  const session = await signIn({ org: flags.org, newAccount: flags.newAccount, openBrowser: flags.openBrowser })
-  const status = await connectGitHub(session, flags.openBrowser)
-  const docs = await findDocsRepo(session, status, flags.docsRepo, cwdRepo)
-  const sources = await chooseSourceRepos(status, docs.repo, docs.existing, flags.sourceRepos, cwdRepo)
+  const session = await signIn({
+    org: flags.org,
+    email: flags.email,
+    code: flags.code,
+    orgName: flags.orgName,
+    browser: flags.browser,
+    openBrowser: flags.openBrowser,
+    interactive,
+    gitRemoteOwner: cwdRepo?.owner ?? null,
+  })
+  state.signedIn = true
+  const status = await connectGitHub(session, flags.openBrowser, interactive)
+  const docs = await findDocsRepo(session, status, flags.docsRepo, cwdRepo, interactive)
+  const sources = await chooseSourceRepos(status, docs.repo, docs.existing, flags.sourceRepos, cwdRepo, interactive)
 
   let triggerKey: string
   let triggerAdded: boolean
@@ -94,7 +130,7 @@ async function runScreens(flags: SetupFlags): Promise<void> {
     triggerKey = sources.triggerKey
     triggerAdded = false
   } else {
-    const applied = await reviewAndApply(session, docs, sources.repos, flags.triggerOn)
+    const applied = await reviewAndApply(session, docs, sources.repos, flags.triggerOn, interactive)
     triggerKey = applied.trigger.key
     triggerAdded = applied.trigger.added
   }
@@ -107,6 +143,7 @@ async function runScreens(flags: SetupFlags): Promise<void> {
       triggerKey,
       sourceRepos: sources.repos,
       skipQuestion: flags.backfill,
+      interactive,
     })
     if (started) backfillTriggerKey = triggerKey
   }
@@ -125,8 +162,15 @@ async function runScreens(flags: SetupFlags): Promise<void> {
   )
 }
 
+/** Print what the run needs and the `Next:` command on stdout, and exit 3. */
+function pause(paused: SetupPause, args: SetupArg[], signedIn: boolean): never {
+  process.stdout.write(`\n${renderPause(paused, args, signedIn)}`)
+  process.exit(3)
+}
+
 export function runSetup(argv: string[]): never {
   let flags: SetupFlags
+  let args: SetupArg[]
   try {
     const parsed = parseSetupArgs(argv)
     if (parsed.kind === 'help') {
@@ -134,23 +178,16 @@ export function runSetup(argv: string[]): never {
       process.exit(0)
     }
     flags = parsed.flags
+    args = parsed.args
   } catch (err) {
     fail(err)
   }
 
-  if (process.stdin.isTTY !== true || process.stderr.isTTY !== true) {
-    fail(
-      new SetupError(
-        'interactive_terminal_required',
-        'promptless setup asks questions as it goes, so it needs an interactive terminal. ' +
-          'Run it again in a terminal window.',
-      ),
-    )
-  }
-
-  void runScreens(flags).then(
+  const interactive = process.stdin.isTTY === true && process.stderr.isTTY === true
+  const state: RunState = { signedIn: false }
+  void runScreens(flags, interactive, state).then(
     () => process.exit(0),
-    (err: unknown) => fail(err),
+    (err: unknown) => (err instanceof SetupPause ? pause(err, args, state.signedIn) : fail(err)),
   )
   return undefined as never
 }

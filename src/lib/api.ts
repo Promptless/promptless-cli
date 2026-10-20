@@ -112,7 +112,8 @@ function parseJsonOrText(text: string): unknown {
 }
 
 export interface RequestOptions {
-  apiSecret: string
+  /** The `sk-pl-` key sent as a bearer token. Omit for the routes that take no credentials. */
+  apiSecret?: string
   body?: unknown
   signal?: AbortSignal
   timeoutMs?: number
@@ -134,10 +135,10 @@ export async function request<T>(method: string, path: string, opts: RequestOpti
   const signal = opts.signal ? AbortSignal.any([opts.signal, timeoutSignal]) : timeoutSignal
 
   const headers: Record<string, string> = {
-    Authorization: `Bearer ${opts.apiSecret}`,
     Accept: 'application/json',
     'User-Agent': 'promptless-cli',
   }
+  if (opts.apiSecret !== undefined) headers.Authorization = `Bearer ${opts.apiSecret}`
   if (opts.body !== undefined) headers['Content-Type'] = 'application/json'
 
   let res: Response

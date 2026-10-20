@@ -24,6 +24,11 @@ export const ERROR_CODES = [
   'admin_required',
   'repos_not_installed',
   'doc_collection_required',
+  'verification_code_invalid',
+  'browser_sign_in_required',
+  'organization_exists_for_domain',
+  'signups_paused',
+  'signups_unavailable',
 ] as const
 
 export type ErrorCode = (typeof ERROR_CODES)[number]

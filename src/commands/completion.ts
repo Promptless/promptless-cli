@@ -89,12 +89,15 @@ case $state in
         ;;
       setup)
         _arguments \\
+          '(--browser)--email[sign in with this email]:email:' \\
+          '(--browser)--code[the 8-digit code from the email]:code:' \\
           '--org[organization id]:org:' \\
+          '--org-name[name of the organization to create]:name:' \\
+          '(--email --code)--browser[sign in on the sign-in page]' \\
           '--docs-repo[documentation repository]:owner/repo:' \\
           '*--source-repo[source repository]:owner/repo:' \\
           '*--trigger-on[pull request event]:event:(opened first_approval merge updated)' \\
           '--backfill[run on the last 7 days of merged pull requests]' \\
-          '--new-account[open the sign-up page]' \\
           '--no-browser[do not open a browser; print URLs only]' \\
           '(-h --help)'{-h,--help}'[show help]'
         ;;
@@ -156,7 +159,7 @@ _promptless_complete() {
           ;;
       esac
       if [[ "$cur" == -* ]]; then
-        COMPREPLY=($(compgen -W "--org --docs-repo --source-repo --trigger-on --backfill --new-account --no-browser -h --help" -- "$cur"))
+        COMPREPLY=($(compgen -W "--email --code --org --org-name --browser --docs-repo --source-repo --trigger-on --backfill --no-browser -h --help" -- "$cur"))
       fi
       ;;
   esac
@@ -193,12 +196,15 @@ function fishScript(): string {
     "complete -c promptless -n '__fish_seen_subcommand_from logout' -s h -l help -d 'Show help'",
     "complete -c promptless -n '__fish_seen_subcommand_from whoami' -l json -d 'Output JSON'",
     "complete -c promptless -n '__fish_seen_subcommand_from whoami' -s h -l help -d 'Show help'",
+    "complete -c promptless -n '__fish_seen_subcommand_from setup' -l email -x -d 'Sign in with this email'",
+    "complete -c promptless -n '__fish_seen_subcommand_from setup' -l code -x -d 'The 8-digit code from the email'",
     "complete -c promptless -n '__fish_seen_subcommand_from setup' -l org -x -d 'Organization id'",
+    "complete -c promptless -n '__fish_seen_subcommand_from setup' -l org-name -x -d 'Name of the organization to create'",
+    "complete -c promptless -n '__fish_seen_subcommand_from setup' -l browser -d 'Sign in on the sign-in page'",
     "complete -c promptless -n '__fish_seen_subcommand_from setup' -l docs-repo -x -d 'Documentation repository (owner/repo)'",
     "complete -c promptless -n '__fish_seen_subcommand_from setup' -l source-repo -x -d 'Source repository (owner/repo)'",
     "complete -c promptless -n '__fish_seen_subcommand_from setup' -l trigger-on -x -a 'opened first_approval merge updated' -d 'Pull request event'",
     "complete -c promptless -n '__fish_seen_subcommand_from setup' -l backfill -d 'Run on the last 7 days of merged pull requests'",
-    "complete -c promptless -n '__fish_seen_subcommand_from setup' -l new-account -d 'Open the sign-up page'",
     "complete -c promptless -n '__fish_seen_subcommand_from setup' -l no-browser -d 'Do not open a browser'",
     "complete -c promptless -n '__fish_seen_subcommand_from setup' -s h -l help -d 'Show help'",
     '',
