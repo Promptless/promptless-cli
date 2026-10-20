@@ -138,6 +138,11 @@ describe('request', () => {
     assert.equal(body.authorization, 'Bearer sk-pl-test')
   })
 
+  it('sends no Authorization header without a key', async () => {
+    const body = await request<{ authorization?: string }>('GET', '/ok', { baseUrl })
+    assert.equal(body.authorization, undefined)
+  })
+
   it('sends a JSON body', async () => {
     const body = await request<{ contentType: string; body: unknown }>('POST', '/echo', {
       apiSecret: 'k',

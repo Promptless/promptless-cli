@@ -3,7 +3,8 @@ import { constants as cryptoConstants, createPublicKey, publicEncrypt } from 'no
 import { request as httpRequest } from 'node:http'
 import { describe, it } from 'node:test'
 
-import { CALLBACK_PATH, KEY_TYPE, buildAuthUrl, buildSignUpUrl, startLoopbackLogin } from './loopback'
+import { KEY_TYPE } from './keypair'
+import { CALLBACK_PATH, buildAuthUrl, startLoopbackLogin } from './loopback'
 import type { LoopbackLogin } from './loopback'
 
 const APP = 'https://app.example.test'
@@ -68,15 +69,6 @@ describe('buildAuthUrl', () => {
 
   it('adds intent when given', () => {
     assert.equal(new URL(buildAuthUrl({ ...base, intent: 'setup' })).searchParams.get('intent'), 'setup')
-  })
-})
-
-describe('buildSignUpUrl', () => {
-  it('carries the full auth URL as redirect_url', () => {
-    const authUrl = `${APP}/cli/auth?public_key=pk&state=s&intent=setup`
-    const url = new URL(buildSignUpUrl(APP, authUrl))
-    assert.equal(url.origin + url.pathname, `${APP}/sign-up`)
-    assert.equal(url.searchParams.get('redirect_url'), authUrl)
   })
 })
 

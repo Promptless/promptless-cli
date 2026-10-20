@@ -7,8 +7,9 @@ import { done, note, step, warn } from './output'
 
 // Screen 7: offer a backfill over the last week of merged pull requests, so a
 // first suggestion arrives without waiting for the next merge. The CLI starts
-// the run and does not wait for it. This step is optional: a failure here
-// warns and setup still finishes.
+// the run and does not wait for it. Without a TTY, it runs only with
+// `--backfill`. This step is optional: a failure here warns and setup still
+// finishes.
 
 const LOOKBACK_DAYS = 7
 const BACKFILL_REQUEST: BackfillRequest = { lookback_days: LOOKBACK_DAYS, skip_processed: true }
@@ -18,6 +19,8 @@ export interface BackfillOptions {
   sourceRepos: string[] | 'all'
   /** `--backfill`: start without asking. */
   skipQuestion: boolean
+  /** False without a TTY, where the question cannot be asked, so only `skipQuestion` starts a backfill. */
+  interactive: boolean
 }
 
 function pullRequests(count: number, approximate: boolean): string {
@@ -48,6 +51,7 @@ async function describeActiveBackfill(session: Session, triggerKey: string): Pro
  * @throws Error only for failures other than an API error response, such as a network failure.
  */
 export async function offerBackfill(session: Session, opts: BackfillOptions): Promise<boolean> {
+  if (!opts.interactive && !opts.skipQuestion) return false
   step(6, 'First suggestion')
   const { client, orgId } = session
   const repos = opts.sourceRepos === 'all' ? 'your repositories' : opts.sourceRepos.join(', ')
