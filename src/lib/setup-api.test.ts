@@ -262,10 +262,10 @@ describe('setup API contract', () => {
     assert.deepEqual(only().body, { org_id: ORG })
   })
 
-  it('completes onboarding with an empty body', async () => {
+  it('completes onboarding with automatic docs PRs turned on', async () => {
     replies[`POST /organizations/${ORG}/onboarding/complete`] = { status: 200, body: { status: 'ok' } }
     assert.deepEqual(await completeOnboarding(client, ORG), { status: 'ok' })
-    assert.equal(only().body, undefined)
+    assert.deepEqual(only().body, { auto_create_pr: true })
   })
 
   it('surfaces 409 doc_collection_required from onboarding completion', async () => {

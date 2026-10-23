@@ -248,8 +248,12 @@ export async function pullGitHubInstallations(client: SetupClient, orgId: string
   await request<unknown>('POST', '/integrations/github/pull', { ...client, body: { org_id: orgId } })
 }
 
+/** Orgs set up through the CLI get automatic docs PRs, like orgs set up in the dashboard. */
 export function completeOnboarding(client: SetupClient, orgId: string): Promise<OnboardingCompleteResponse> {
-  return request<OnboardingCompleteResponse>('POST', `${orgPath(orgId)}/onboarding/complete`, client)
+  return request<OnboardingCompleteResponse>('POST', `${orgPath(orgId)}/onboarding/complete`, {
+    ...client,
+    body: { auto_create_pr: true },
+  })
 }
 
 export function previewBackfill(
