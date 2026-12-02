@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
-import { constants as cryptoConstants, createPublicKey, publicEncrypt } from 'node:crypto'
+import { Aes256Gcm, CipherSuite, HkdfSha256 } from '@hpke/core'
+import { XWing } from '@hpke/hybridkem-x-wing'
 import { request as httpRequest } from 'node:http'
 import { describe, it } from 'node:test'
 
@@ -27,14 +28,13 @@ function post(url: string, body: string, origin: string | null, method = 'POST')
   })
 }
 
-function encryptFor(login: LoopbackLogin, plaintext: string): string {
-  const publicKeyB64u = new URL(login.authUrl).searchParams.get('public_key') ?? ''
-  const publicKey = createPublicKey({ key: Buffer.from(publicKeyB64u, 'base64url'), format: 'der', type: 'spki' })
-  const ciphertext = publicEncrypt(
-    { key: publicKey, padding: cryptoConstants.RSA_PKCS1_OAEP_PADDING, oaepHash: 'sha256' },
-    Buffer.from(plaintext, 'utf8'),
-  )
-  return ciphertext.toString('base64url')
+async function encryptFor(login: LoopbackLogin, plaintext: string): Promise<string> {
+  const suite = new CipherSuite({ kem: new XWing(), kdf: new HkdfSha256(), aead: new Aes256Gcm() })
+  const wireKey = new URL(login.authUrl).searchParams.get('public_key') ?? ''
+  const recipientPublicKey = await suite.kem.deserializePublicKey(Uint8Array.from(Buffer.from(wireKey, 'base64url')))
+  const info = new TextEncoder().encode('Promptless CLI v2')
+  const sealed = await suite.seal({ recipientPublicKey, info }, new TextEncoder().encode(plaintext))
+  return Buffer.concat([Buffer.from(sealed.enc), Buffer.from(sealed.ct)]).toString('base64url')
 }
 
 function params(login: LoopbackLogin): { redirectUri: string; state: string } {
@@ -77,7 +77,7 @@ describe('startLoopbackLogin', () => {
     const { redirectUri } = params(login)
     assert.match(redirectUri, new RegExp(`^http://127\\.0\\.0\\.1:\\d+${CALLBACK_PATH}$`))
     assert.equal(new URL(login.authUrl).searchParams.get('intent'), 'setup')
-    login.submitCode(encryptFor(login, 'cleanup'))
+    await login.submitCode(await encryptFor(login, 'cleanup'))
     await login.result
   })
 
@@ -86,7 +86,7 @@ describe('startLoopbackLogin', () => {
     const { redirectUri, state } = params(login)
     const response = await post(
       redirectUri,
-      JSON.stringify({ encrypted_key: encryptFor(login, 'sk-pl-abc'), state, key_type: KEY_TYPE }),
+      JSON.stringify({ encrypted_key: await encryptFor(login, 'sk-pl-abc'), state, key_type: KEY_TYPE }),
       APP,
     )
     assert.equal(response.status, 204)
@@ -96,7 +96,7 @@ describe('startLoopbackLogin', () => {
   it('rejects a foreign or missing origin and keeps waiting', async () => {
     const login = await start()
     const { redirectUri, state } = params(login)
-    const body = JSON.stringify({ encrypted_key: encryptFor(login, 'sk-pl-abc'), state, key_type: KEY_TYPE })
+    const body = JSON.stringify({ encrypted_key: await encryptFor(login, 'sk-pl-abc'), state, key_type: KEY_TYPE })
 
     assert.equal((await post(redirectUri, body, 'https://evil.example')).status, 403)
     assert.equal((await post(redirectUri, body, null)).status, 403)
@@ -109,7 +109,7 @@ describe('startLoopbackLogin', () => {
     const login = await start()
     const { redirectUri } = params(login)
     assert.equal((await post(redirectUri, '', APP, 'OPTIONS')).status, 204)
-    login.submitCode(encryptFor(login, 'cleanup'))
+    await login.submitCode(await encryptFor(login, 'cleanup'))
     await login.result
   })
 
@@ -117,7 +117,7 @@ describe('startLoopbackLogin', () => {
     const login = await start()
     const { redirectUri } = params(login)
     assert.equal((await post(redirectUri.replace(CALLBACK_PATH, '/other'), '{}', APP)).status, 404)
-    login.submitCode(encryptFor(login, 'cleanup'))
+    await login.submitCode(await encryptFor(login, 'cleanup'))
     await login.result
   })
 
@@ -126,7 +126,7 @@ describe('startLoopbackLogin', () => {
     const { redirectUri } = params(login)
     const response = await post(
       redirectUri,
-      JSON.stringify({ encrypted_key: encryptFor(login, 'sk-pl-abc'), state: 'wrong', key_type: KEY_TYPE }),
+      JSON.stringify({ encrypted_key: await encryptFor(login, 'sk-pl-abc'), state: 'wrong', key_type: KEY_TYPE }),
       APP,
     )
     assert.equal(response.status, 400)
@@ -140,7 +140,7 @@ describe('startLoopbackLogin', () => {
     const { redirectUri, state } = params(login)
     const response = await post(
       redirectUri,
-      JSON.stringify({ encrypted_key: encryptFor(login, 'sk-pl-abc'), state, key_type: 'v0' }),
+      JSON.stringify({ encrypted_key: await encryptFor(login, 'sk-pl-abc'), state, key_type: 'v1' }),
       APP,
     )
     assert.equal(response.status, 400)
@@ -163,16 +163,16 @@ describe('startLoopbackLogin', () => {
 
   it('accepts a pasted code and rejects a bad one without settling', async () => {
     const login = await start()
-    assert.equal(login.submitCode('garbage'), false)
-    assert.equal(login.submitCode(`  ${encryptFor(login, 'sk-pl-pasted')}\n`), true)
+    assert.equal(await login.submitCode('garbage'), false)
+    assert.equal(await login.submitCode(`  ${await encryptFor(login, 'sk-pl-pasted')}\n`), true)
     assert.deepEqual(await login.result, { ok: true, apiKey: 'sk-pl-pasted' })
-    assert.equal(login.submitCode(encryptFor(login, 'sk-pl-late')), false)
+    assert.equal(await login.submitCode(await encryptFor(login, 'sk-pl-late')), false)
   })
 
   it('closes the callback server once settled', async () => {
     const login = await start()
     const { redirectUri } = params(login)
-    login.submitCode(encryptFor(login, 'sk-pl-abc'))
+    await login.submitCode(await encryptFor(login, 'sk-pl-abc'))
     await login.result
     await assert.rejects(post(redirectUri, '{}', APP))
   })
