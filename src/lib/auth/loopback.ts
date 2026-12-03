@@ -1,10 +1,6 @@
-import {
-  constants as cryptoConstants,
-  generateKeyPairSync,
-  privateDecrypt,
-  randomBytes,
-} from 'node:crypto'
-import type { KeyObject } from 'node:crypto'
+import { Aes256Gcm, CipherSuite, HkdfSha256 } from '@hpke/core'
+import { XWing } from '@hpke/hybridkem-x-wing'
+import { randomBytes } from 'node:crypto'
 import { createServer } from 'node:http'
 import type { IncomingMessage, Server, ServerResponse } from 'node:http'
 import { createInterface } from 'node:readline'
@@ -17,14 +13,10 @@ import { APP_BASE_URL } from '../api'
 // public key, either as a JSON POST to a 127.0.0.1 server or as a code the
 // user pastes into the terminal.
 
-// Protocol version baked into the auth URL. The web app and backend must
-// recognize this string and use the matching encryption scheme. v1 is:
-//   - RSA-OAEP with SHA-256
-//   - 2048-bit RSA modulus
-//   - Public key on the wire: base64url(SPKI DER)
-//   - Ciphertext on the wire: base64url(RSA-OAEP output)
-export const KEY_TYPE = 'v1' as const
-const RSA_MODULUS_BITS = 2048
+// The runtime uses the same X-Wing HPKE suite and info for one-shot API key delivery.
+export const KEY_TYPE = 'v2' as const
+const suite = new CipherSuite({ kem: new XWing(), kdf: new HkdfSha256(), aead: new Aes256Gcm() })
+const info = new TextEncoder().encode('Promptless CLI v2')
 
 export const CALLBACK_PATH = '/auth/callback'
 
@@ -55,47 +47,16 @@ export interface LoopbackLogin {
    */
   result: Promise<CallbackResult>
   /** Try a code the user pasted. Returns true when it decrypted and settled the login. */
-  submitCode: (code: string) => boolean
+  submitCode: (code: string) => Promise<boolean>
 }
 
-function base64UrlEncode(buf: Buffer | Uint8Array): string {
-  return Buffer.from(buf)
-    .toString('base64')
-    .replace(/\+/g, '-')
-    .replace(/\//g, '_')
-    .replace(/=+$/, '')
-}
+type RecipientKey = Awaited<ReturnType<typeof suite.kem.generateKeyPair>>['privateKey']
 
-function base64UrlDecode(input: string): Buffer {
-  let s = input.replace(/-/g, '+').replace(/_/g, '/')
-  while (s.length % 4 !== 0) s += '='
-  return Buffer.from(s, 'base64')
-}
-
-interface KeyMaterial {
-  publicKeyB64u: string
-  privateKey: KeyObject
-}
-
-function generateKeypair(): KeyMaterial {
-  const { publicKey, privateKey } = generateKeyPairSync('rsa', {
-    modulusLength: RSA_MODULUS_BITS,
-  })
-  const publicKeyDer = publicKey.export({ type: 'spki', format: 'der' })
-  return { publicKeyB64u: base64UrlEncode(publicKeyDer), privateKey }
-}
-
-function decryptApiKey(ciphertextB64u: string, privateKey: KeyObject): string {
-  const ciphertext = base64UrlDecode(ciphertextB64u)
-  const plaintext = privateDecrypt(
-    {
-      key: privateKey,
-      padding: cryptoConstants.RSA_PKCS1_OAEP_PADDING,
-      oaepHash: 'sha256',
-    },
-    ciphertext,
-  )
-  return plaintext.toString('utf8')
+async function decryptApiKey(code: string, privateKey: RecipientKey): Promise<string> {
+  const sealed = Uint8Array.from(Buffer.from(code, 'base64url'))
+  const enc = sealed.slice(0, suite.kem.encSize)
+  const plaintext = await suite.open({ recipientKey: privateKey, enc, info }, sealed.slice(enc.length))
+  return Buffer.from(plaintext).toString('utf8')
 }
 
 interface AuthUrlParams {
@@ -163,8 +124,9 @@ async function listenOnLoopback(server: Server): Promise<number> {
 export async function startLoopbackLogin(opts: LoopbackLoginOptions): Promise<LoopbackLogin> {
   const appBaseUrl = opts.appBaseUrl ?? APP_BASE_URL
   const origin = originOf(appBaseUrl)
-  const { publicKeyB64u, privateKey } = generateKeypair()
-  const expectedState = base64UrlEncode(randomBytes(16))
+  const { publicKey, privateKey } = await suite.kem.generateKeyPair()
+  const publicKeyB64u = Buffer.from(await suite.kem.serializePublicKey(publicKey)).toString('base64url')
+  const expectedState = randomBytes(16).toString('base64url')
 
   const server = createServer()
   const port = await listenOnLoopback(server)
@@ -200,10 +162,12 @@ export async function startLoopbackLogin(opts: LoopbackLoginOptions): Promise<Lo
     })
   }, opts.timeoutMs)
 
-  const submitCode = (code: string): boolean => {
+  const submitCode = async (code: string): Promise<boolean> => {
     if (settled) return false
     try {
-      finish({ ok: true, apiKey: decryptApiKey(code.trim(), privateKey) })
+      const apiKey = await decryptApiKey(code.trim(), privateKey)
+      if (settled) return false
+      finish({ ok: true, apiKey })
       return true
     } catch {
       return false
@@ -211,10 +175,11 @@ export async function startLoopbackLogin(opts: LoopbackLoginOptions): Promise<Lo
   }
 
   if (opts.readPastedCode) {
-    rl = createInterface({ input: process.stdin })
-    rl.on('line', (line) => {
+    // Raw TTY input accepts a hybrid encrypted code longer than macOS's canonical line limit.
+    rl = createInterface({ input: process.stdin, terminal: Boolean(process.stdin.isTTY) })
+    rl.on('line', async (line) => {
       if (settled || !line.trim()) return
-      if (!submitCode(line)) opts.onInvalidPaste?.()
+      if (!(await submitCode(line)) && !settled) opts.onInvalidPaste?.()
     })
   }
 
@@ -294,7 +259,7 @@ export async function startLoopbackLogin(opts: LoopbackLoginOptions): Promise<Lo
 
     let apiKey: string
     try {
-      apiKey = decryptApiKey(encryptedKey, privateKey)
+      apiKey = await decryptApiKey(encryptedKey, privateKey)
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err)
       reject({ error: 'decrypt_failed', detail: msg }, `failed to decrypt API key: ${msg}`)

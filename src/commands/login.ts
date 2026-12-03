@@ -13,7 +13,7 @@ options:
   -h, --help      Show this help
 
 description:
-  Generates a one-time RSA-OAEP keypair in memory, opens
+  Generates a one-time hybrid ML-KEM-768 and X25519 keypair in memory, opens
   ${APP_BASE_URL}/cli/auth in your browser, and waits for the Promptless
   web app to deliver a newly created API key (encrypted with the public
   key) via a JSON POST to a temporary local HTTP server. The decrypted
