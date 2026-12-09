@@ -51,6 +51,48 @@ Run `promptless --help` for the command list and `promptless <command> --help` f
 
 `slop-cop` exit codes: `0` clean, `1` violations found, `2` argument error.
 
+### Look people up from your agents
+
+`promptless people find` looks an account up in your Promptless people directory, which links each person's Slack, Jira, GitHub, GitLab, email, Linear, and Promptless dashboard accounts. Coding agents such as Claude Code and Codex, and your own scripts, can use it as the system of record for who is who. Install the CLI and sign in once on the machine the agent runs on, then look an account up:
+
+```sh
+npm i -g @promptless/cli
+promptless login
+promptless people find --system slack --id U0123ABCD --json
+```
+
+On a machine without a browser, set `PROMPTLESS_CLI_API_SECRET` to an API key instead of running `promptless login`.
+
+```
+promptless people find --system <system> --id <account> [--json]
+```
+
+| `--system` | `--id` |
+|---|---|
+| `slack` | A member id like `U0123ABCD`, or a `<@U0123ABCD>` mention |
+| `jira` | An Atlassian account id |
+| `github` | A GitHub login |
+| `gitlab` | A GitLab username |
+| `email` | An email address |
+| `dashboard` | A Promptless dashboard user id like `user_2abc…` |
+| `linear` | A Linear user id |
+| `name` | A full name, like `"Ada Lovelace"` |
+
+The default output shows each matching person's name and person id, then one line per linked account with its system, id, how the system shows it, and whether it is unconfirmed or inactive:
+
+```
+$ promptless people find --system slack --id U0123ABCD
+Ada Lovelace (7c1f0e9a-2b3d-4e5f-8a9b-0c1d2e3f4a5b)
+  slack   U0123ABCD (ada)
+  github  ada-l
+  jira    5b10ac8d82e05b22cc7d4ef5 (Ada Lovelace) [unconfirmed]
+  email   ada@example.com [inactive]
+```
+
+`--json` prints `{"matches": [person, ...]}`. Each person has `person_id`, `display_name`, and `accounts`; each account has `system`, `id`, `shown_as`, `confirmed`, and `active`. `matches` is empty when nobody in the directory has the account.
+
+Exit codes: `0` at least one person has the account, `1` nobody has it or the lookup failed, `2` usage error.
+
 ## Releasing
 
 Pushing a `v*` tag whose version matches `package.json` runs `.github/workflows/release.yml`, which publishes to npm with provenance and creates a GitHub release.

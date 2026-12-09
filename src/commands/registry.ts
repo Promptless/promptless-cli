@@ -4,6 +4,7 @@ import { runAgentView } from './agentview'
 import { runLogin } from './login'
 import { runLogout } from './logout'
 import { runWhoami } from './whoami'
+import { runPeople } from './people'
 import { runSetup } from './setup/index'
 
 export interface CommandEntry {
@@ -32,6 +33,11 @@ export const COMMANDS: CommandEntry[] = [
     name: 'whoami',
     summary: 'Show the currently authenticated user',
     run: runWhoami,
+  },
+  {
+    name: 'people',
+    summary: 'Look up who someone is across Slack, Jira, GitHub, email, and more',
+    run: runPeople,
   },
   {
     name: 'slop-cop',
