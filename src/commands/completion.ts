@@ -87,6 +87,14 @@ case $state in
           '--json[output JSON]' \\
           '(-h --help)'{-h,--help}'[show help]'
         ;;
+      people)
+        _arguments \\
+          '1:subcommand:(find)' \\
+          '--system[system the account belongs to]:system:(slack jira github gitlab email dashboard linear name)' \\
+          '--id[account to look up]:account:' \\
+          '--json[output JSON]' \\
+          '(-h --help)'{-h,--help}'[show help]'
+        ;;
       setup)
         ;;
     esac
@@ -139,6 +147,15 @@ _promptless_complete() {
         COMPREPLY=($(compgen -W "--json -h --help" -- "$cur"))
       fi
       ;;
+    people)
+      if [ "$cword" -eq 2 ]; then
+        COMPREPLY=($(compgen -W "find" -- "$cur"))
+      elif [ "\${COMP_WORDS[cword-1]}" = "--system" ]; then
+        COMPREPLY=($(compgen -W "slack jira github gitlab email dashboard linear name" -- "$cur"))
+      elif [[ "$cur" == -* ]]; then
+        COMPREPLY=($(compgen -W "--system --id --json -h --help" -- "$cur"))
+      fi
+      ;;
     setup)
       COMPREPLY=()
       ;;
@@ -176,6 +193,11 @@ function fishScript(): string {
     "complete -c promptless -n '__fish_seen_subcommand_from logout' -s h -l help -d 'Show help'",
     "complete -c promptless -n '__fish_seen_subcommand_from whoami' -l json -d 'Output JSON'",
     "complete -c promptless -n '__fish_seen_subcommand_from whoami' -s h -l help -d 'Show help'",
+    "complete -c promptless -n '__fish_seen_subcommand_from people; and not __fish_seen_subcommand_from find' -a find -d 'Find who has an account'",
+    "complete -c promptless -n '__fish_seen_subcommand_from people' -l system -x -a 'slack jira github gitlab email dashboard linear name' -d 'System the account belongs to'",
+    "complete -c promptless -n '__fish_seen_subcommand_from people' -l id -x -d 'Account to look up'",
+    "complete -c promptless -n '__fish_seen_subcommand_from people' -l json -d 'Output JSON'",
+    "complete -c promptless -n '__fish_seen_subcommand_from people' -s h -l help -d 'Show help'",
     '',
   )
   return lines.join('\n')
