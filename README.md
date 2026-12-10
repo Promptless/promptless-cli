@@ -12,7 +12,7 @@
    <a href="example.com">Slack</a>
 <p>
 
-A CLI for helping tech writers. Right now it only detects the rhetorical and structural tells of LLM-generated prose and surfaces diagnostics for people to fix.
+The Promptless CLI. Set up Promptless for your repositories, look up who someone is across Slack, GitHub, Jira, and your other systems, and check prose for the tells of LLM-generated writing.
 
 ## Install
 
