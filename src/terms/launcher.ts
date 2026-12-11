@@ -48,10 +48,13 @@ export type NushellParseFailure = { kind: 'arguments'; message: string } | { kin
  * at its source: `<commandline>` for the subcommand's arguments, such as a missing argument or an
  * unknown flag, and a file path for a failure in promptless-terms.nu or promptless-terms-cli.nu
  * themselves, as a nushell release that changed a command the scripts use would cause.
+ * nushell draws the report in ASCII, or in color with Unicode frames when FORCE_COLOR or the
+ * like asks for it, so this reads the report with its color codes removed and either frame.
  */
-export function nushellParseFailure(stderr: string, subcommand: string): NushellParseFailure | null {
+export function nushellParseFailure(coloredStderr: string, subcommand: string): NushellParseFailure | null {
+  const stderr = coloredStderr.replace(/\x1b\[[0-9;]*m/g, '')
   if (!/nu::parser::[a-z_]+/.test(stderr)) return null
-  if (!/,-\[<commandline>:/.test(stderr)) {
+  if (!/(?:,-|╭─)\[<commandline>:/.test(stderr)) {
     return {
       kind: 'scripts',
       message:

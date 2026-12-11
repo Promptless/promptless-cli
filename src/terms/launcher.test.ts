@@ -49,6 +49,26 @@ describe('nushellParseFailure', () => {
     })
   })
 
+  it('reads the colored report with Unicode frames that nushell writes under FORCE_COLOR', () => {
+    const report = [
+      'Error: \x1b[31mnu::parser::unknown_flag\x1b[0m',
+      '',
+      "  \x1b[31m×\x1b[0m The `promptless-terms-cli.nu list` command doesn't have flag `bogus`.",
+      '   ╭─[\x1b[36;1;4m<commandline>:1:11\x1b[0m]',
+    ].join('\n')
+    assert.deepEqual(nushellParseFailure(report, 'list'), {
+      kind: 'arguments',
+      message: "The `promptless-terms list` command doesn't have flag `bogus`. Run `promptless-terms list --help`.",
+    })
+    const scripts = [
+      'Error: \x1b[31mnu::parser::unknown_flag\x1b[0m',
+      '',
+      "  \x1b[31m×\x1b[0m The `str trim` command doesn't have flag `no-such-flag`.",
+      '     ╭─[\x1b[36;1;4m/usr/lib/node_modules/@promptless/cli/nu/promptless-terms.nu:137:42\x1b[0m]',
+    ].join('\n')
+    assert.equal(nushellParseFailure(scripts, 'list')?.kind, 'scripts')
+  })
+
   it("tells a parse failure in the package's own scripts apart, and ignores other failures", () => {
     // What nushell 0.115.0 reports when a command the module uses doesn't take a flag.
     const report = [
