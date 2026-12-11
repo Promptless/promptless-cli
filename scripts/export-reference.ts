@@ -1,5 +1,5 @@
-// Writes the help of each command `promptless --help` lists to JSON, for the CLI reference
-// on promptless.ai. promptless.ai renders the JSON into its reference pages, so the docs
+// Writes the help of each command `promptless --help` lists, and of each other executable the
+// package installs, such as promptless-terms, to JSON, for the CLI reference on promptless.ai. promptless.ai renders the JSON into its reference pages, so the docs
 // show the same text as `promptless <command> --help`. Not part of the published package.
 //
 //   npm run export:reference -- --output <file>
@@ -17,6 +17,7 @@ import pkg from '../package.json' with { type: 'json' }
 delete process.env.PROMPTLESS_APP_BASE_URL
 delete process.env.PROMPTLESS_API_BASE_URL
 const { COMMANDS } = await import('../src/commands/registry')
+const terms = await import('../src/terms/help')
 
 const { values } = parseArgs({ options: { output: { type: 'string', short: 'o' } } })
 
@@ -29,6 +30,15 @@ const reference = {
     help: command.help,
     subcommands: command.subcommands ?? [],
   })),
+  // The package's other executables, each documented like a command, with its own subcommands.
+  executables: [
+    {
+      name: 'promptless-terms',
+      summary: terms.TERMS_SUMMARY,
+      help: terms.TERMS_HELP,
+      subcommands: terms.TERMS_SUBCOMMANDS.map(({ name, summary, help }) => ({ name, summary, help })),
+    },
+  ],
 }
 
 const json = `${JSON.stringify(reference, null, 2)}\n`
