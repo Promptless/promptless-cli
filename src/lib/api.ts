@@ -182,6 +182,21 @@ export async function whoami(apiSecret: string): Promise<WhoamiResponse> {
   }
 }
 
+/** The organization an API key belongs to, from `GET /v1/account`. */
+export interface AccountResponse {
+  org_id: string
+  org_name: string | null
+}
+
+/**
+ * Read the organization an API key belongs to. Any key works, org-level or restricted to a person.
+ *
+ * @throws AuthError when the key is unknown or revoked.
+ */
+export async function getAccount(apiSecret: string, opts: { baseUrl?: string } = {}): Promise<AccountResponse> {
+  return request<AccountResponse>('GET', '/v1/account', { apiSecret, baseUrl: opts.baseUrl })
+}
+
 /** The systems a person's account can belong to in the Promptless people directory. */
 export const PEOPLE_SYSTEMS = [
   'slack',
