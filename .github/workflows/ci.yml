@@ -25,3 +25,5 @@ jobs:
       - run: npm run build
       - name: Smoke-test the built binary
         run: node dist/cli.js --help
+      # promptless.ai's CLI reference is generated from this export.
+      - run: npm run export:reference

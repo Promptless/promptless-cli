@@ -31,7 +31,8 @@
     "promptless": "tsx src/cli.ts",
     "build": "tsup && chmod +x dist/cli.js",
     "typecheck": "tsc --noEmit",
-    "test": "node --import tsx --test \"src/**/*.test.ts\""
+    "test": "node --import tsx --test \"src/**/*.test.ts\"",
+    "export:reference": "tsx scripts/export-reference.ts"
   },
   "devDependencies": {
     "@clack/prompts": "^1.8.1",

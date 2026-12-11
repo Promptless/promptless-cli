@@ -3,7 +3,7 @@ import { APP_BASE_URL, AuthError, whoami } from '../lib/api'
 import { startLoopbackLogin } from '../lib/auth/loopback'
 import { loadConfigFile, resolveConfigFilePath, saveConfigFile } from '../lib/config'
 
-const HELP = `promptless login — authenticate the CLI with Promptless
+export const HELP = `promptless login — authenticate the CLI with Promptless
 
 usage:
   promptless login [options]

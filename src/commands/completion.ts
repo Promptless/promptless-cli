@@ -1,6 +1,6 @@
 import { COMMANDS } from './registry'
 
-const USAGE = `promptless completion — print a shell completion script
+export const USAGE = `promptless completion — print a shell completion script
 
 usage:
   promptless completion <shell>
