@@ -1,4 +1,4 @@
-# Read and propose terms in your organization's Promptless term base, from nushell.
+# Read, propose, and revise terms in your organization's Promptless term base, from nushell.
 #
 # `promptless-terms module-path` prints where this module is. Import it with `use` and that path,
 # for example in your config.nu:
@@ -6,6 +6,7 @@
 #   use /path/to/promptless-terms.nu
 #   promptless-terms list --status proposed | where open_question != null
 #   open terms.csv | promptless-terms propose --dry-run | where outcome == skipped
+#   {sources: []} | promptless-terms revise api-key
 #
 # Each command gets its credential from `promptless auth token`, so the `promptless` CLI must be on
 # PATH and signed in. A failure is an error whose message starts with its code, such as
@@ -50,6 +51,7 @@ def call [
         match $method {
             "GET" => (http get --full --allow-errors --headers $headers $url)
             "POST" => (http post --full --allow-errors --headers $headers --content-type $content_type $url ($body | default ""))
+            "PATCH" => (http patch --full --allow-errors --headers $headers --content-type $content_type $url ($body | default ""))
         }
     } catch {|error|
         error make {msg: $"network_error: Promptless could not be reached at ($auth.api_base_url): ($error.msg)"}
@@ -100,10 +102,11 @@ export def history [
     (call (credential) GET $"/terms/($term_id | url encode)/history").history
 }
 
-# Propose terms: add proposed entries and revise entries still proposed.
+# Propose terms: add proposed entries and add to entries still proposed.
 #
-# The input is a table, or JSON, CSV, or TSV text. Returns one row per proposal, in input order,
-# each with the write_id that `undo` takes.
+# A proposal removes nothing from an entry. To remove a label, a broader or related term, or a
+# source, or to clear a text, use `revise`. The input is a table, or JSON, CSV, or TSV text.
+# Returns one row per proposal, in input order, each with the write_id that `undo` takes.
 export def propose [
     --dry-run                                # Return the rows without writing anything
     --input-format: oneof<string, nothing>   # The text input's format: json, csv, or tsv. Detected from the text when left out.
@@ -125,9 +128,28 @@ export def propose [
     $result.rows | each {|row| $row | insert write_id $result.write_id }
 }
 
-# Reverse a proposal write made with the same credential: delete the entries it added and restore the ones it revised.
+# Revise one entry that is still proposed: set the fields the input names and leave the others.
+#
+# The input is a record, or a JSON object as text. A list replaces the entry's whole list, so
+# name the items to keep, and null clears a text, the owner, or the rank. Returns the term_id,
+# the outcome (updated or unchanged), each field's change, and the write_id that `undo` takes.
+export def revise [
+    term_id: string   # The entry's term ID
+]: any -> record {
+    let input = $in
+    let body = if ($input | describe) == "string" { $input } else { $input | to json }
+    let result = (call (credential) PATCH $"/terms/($term_id | url encode)" $body)
+    {
+        term_id: $result.term.term_id
+        outcome: (if ($result.changes | is-empty) { "unchanged" } else { "updated" })
+        changes: $result.changes
+        write_id: $result.write_id
+    }
+}
+
+# Reverse a proposal write or a revision made with the same credential: delete the entries it added and restore the ones it changed.
 export def undo [
-    write_id: string   # The write_id of the proposal write
+    write_id: string   # The write_id of the proposal write or the revision
 ]: nothing -> table {
     (call (credential) POST $"/term-writes/($write_id | url encode)/undo").entries
 }

@@ -104,15 +104,16 @@ promptless auth token
 
 It checks the key with Promptless first. Without a credential it exits `1` with one `promptless-error:` JSON line on stderr, whose `code` is `not_logged_in`, `auth_failed`, `network_error`, or `api_error`.
 
-### Read and propose terms with promptless-terms
+### Read, propose, and revise terms with promptless-terms
 
-`promptless-terms` reads your organization's term base and proposes entries for people to review on the Promptless dashboard. It never approves, deletes, or changes an approved entry. It gets its credential from `promptless auth token`, so sign in once with `promptless login`.
+`promptless-terms` reads your organization's term base, proposes entries for people to review on the Promptless dashboard, and revises entries that are still proposed. A proposal only adds to an entry. A revision sets the fields you name, so it is how you remove a label or a source. It never approves, deletes, or changes an approved entry. It gets its credential from `promptless auth token`, so sign in once with `promptless login`.
 
 ```sh
 promptless-terms list --status proposed
 promptless-terms list --label login            # the entry that holds "login" as any of its labels
 cat terms.csv | promptless-terms propose --dry-run
-promptless-terms undo <write-id>               # reverse a proposal write
+echo '{"sources": []}' | promptless-terms revise api-key   # set fields on a proposed entry
+promptless-terms undo <write-id>               # reverse a proposal write or a revision
 ```
 
 Each command prints a table on a terminal and one JSON object per line otherwise. `--format table|json|csv|tsv` chooses. A failure prints one `promptless-error:` JSON line on stderr and exits `1`, or `2` for a usage error.
