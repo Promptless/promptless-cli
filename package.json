@@ -1,6 +1,6 @@
 {
   "name": "@promptless/cli",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "license": "MPL-2.0",
   "description": "The Promptless CLI. Set up Promptless for your repositories, look up who someone is across Slack, GitHub, Jira, and your other systems, and check prose for the tells of LLM-generated writing.",
   "type": "module",
