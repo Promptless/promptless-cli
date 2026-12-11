@@ -1,13 +1,14 @@
 #!/usr/bin/env node
 // The promptless-terms launcher. It answers --help and module-path itself, then runs the
 // nushell CLI script in the package's nu/ directory with the subcommand and its arguments,
-// passing stdin, stdout, stderr, and the exit code through.
+// passing stdin, stdout, and the exit code through, and stderr once nushell exits. An argument
+// error nushell reports itself becomes a bad_arguments line and exit 2.
 
 import { spawn } from 'node:child_process'
 
 import { formatErrorLine } from '../lib/errors'
 import { NuUnavailableError, resolveNu } from '../lib/nu'
-import { nuDirectory, parseTermsArgs } from './launcher'
+import { nuDirectory, nushellUsageError, parseTermsArgs } from './launcher'
 
 async function main(): Promise<void> {
   const parsed = parseTermsArgs(process.argv.slice(2))
@@ -35,14 +36,27 @@ async function main(): Promise<void> {
     process.exit(1)
   }
   const script = `${nuDirectory()}promptless-terms-cli.nu`
+  // stderr is held until nushell exits, so that an argument error nushell reports itself becomes
+  // the same bad_arguments line and exit 2 as the launcher's own. The script writes stderr only
+  // when it fails, so holding it delays nothing a caller reads while a command runs.
   const child = spawn(nu, ['--no-config-file', ...(parsed.readsStdin ? ['--stdin'] : []), script, ...parsed.argv], {
-    stdio: 'inherit',
+    stdio: ['inherit', 'inherit', 'pipe'],
   })
+  let stderr = ''
+  child.stderr.on('data', (chunk) => (stderr += chunk))
   child.on('error', (err) => {
     process.stderr.write(`${formatErrorLine({ code: 'nu_unavailable', message: `Could not run ${nu}: ${err.message}` })}\n`)
     process.exit(1)
   })
-  child.on('exit', (code, signal) => process.exit(code ?? (signal === null ? 1 : 128)))
+  child.on('close', (code, signal) => {
+    const usage = code === 1 ? nushellUsageError(stderr, parsed.argv[0]) : null
+    if (usage !== null) {
+      process.stderr.write(`${formatErrorLine({ code: 'bad_arguments', message: usage })}\n`)
+      process.exit(2)
+    }
+    process.stderr.write(stderr)
+    process.exit(code ?? (signal === null ? 1 : 128))
+  })
 }
 
 main().catch((err: unknown) => {

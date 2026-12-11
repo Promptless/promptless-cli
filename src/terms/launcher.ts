@@ -38,3 +38,15 @@ export function nuDirectory(): string {
   }
   throw new Error('the promptless-terms nushell module is missing from the package')
 }
+
+/**
+ * The usage error for a nushell run that exited 1 because nushell couldn't parse the subcommand's
+ * arguments, such as a missing argument or an unknown flag, or null for any other failure.
+ * nushell names such a failure with a `nu::parser::` code and states it on its `x` line.
+ */
+export function nushellUsageError(stderr: string, subcommand: string): string | null {
+  if (!/nu::parser::[a-z_]+/.test(stderr)) return null
+  const stated = /^\s*[x×] (.+)$/m.exec(stderr)?.[1]?.trim() ?? 'The arguments are not valid.'
+  const message = stated.replace(/`promptless-terms-cli\.nu /g, '`promptless-terms ')
+  return `${message} Run \`promptless-terms ${subcommand} --help\`.`
+}

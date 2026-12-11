@@ -4,7 +4,7 @@
 
 import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
-import { chmodSync, mkdtempSync, writeFileSync } from 'node:fs'
+import { chmodSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
 import { createServer } from 'node:http'
 import type { IncomingMessage, Server, ServerResponse } from 'node:http'
 import type { AddressInfo } from 'node:net'
@@ -56,6 +56,7 @@ describe('promptless-terms', () => {
   let baseUrl: string
   let bin: string
   let cache: string
+  let calls: string
   const seen: Seen[] = []
 
   function reply(res: ServerResponse, status: number, body: unknown): void {
@@ -104,6 +105,7 @@ describe('promptless-terms', () => {
       XDG_CACHE_HOME: cache,
       FAKE_TOKEN: opts.token === null ? '' : (opts.token ?? 'sk-pl-good'),
       FAKE_API: baseUrl,
+      FAKE_CALLS: calls,
     }
     return new Promise((resolve, reject) => {
       const child = spawn(process.execPath, ['--import', 'tsx', MAIN, ...argv], { env })
@@ -123,10 +125,12 @@ describe('promptless-terms', () => {
     baseUrl = `http://127.0.0.1:${(server.address() as AddressInfo).port}`
     bin = mkdtempSync(join(tmpdir(), 'promptless-bin-'))
     cache = mkdtempSync(join(tmpdir(), 'promptless-cache-'))
+    calls = join(bin, 'calls')
     // A stand-in for `promptless auth token`: the credential, or the error line of a missing sign-in.
     writeFileSync(
       join(bin, 'promptless'),
       `#!/bin/sh
+echo "$*" >> "$FAKE_CALLS"
 if [ -z "$FAKE_TOKEN" ]; then
   echo 'promptless-error: {"code":"not_logged_in","message":"No Promptless API key."}' >&2
   exit 1
@@ -143,10 +147,12 @@ echo "{\\"token\\":\\"$FAKE_TOKEN\\",\\"api_base_url\\":\\"$FAKE_API\\",\\"org_i
     server.close()
   })
 
-  it('lists every page as JSON lines and passes the filters', async () => {
+  it('lists every page as JSON lines, passes the filters, and gets the credential once', async () => {
+    writeFileSync(calls, '')
     const result = await run(['list', '--status', 'proposed', '--label', 'sign in', '--needs-decision'])
 
     assert.equal(result.code, 0, result.stderr)
+    assert.equal(readFileSync(calls, 'utf8'), 'auth token\n')
     assert.deepEqual(
       lines(result.stdout).map((term) => (term as { term_id: string }).term_id),
       ['api-key', 'sign-in', 'webhook'],
@@ -209,6 +215,37 @@ echo "{\\"token\\":\\"$FAKE_TOKEN\\",\\"api_base_url\\":\\"$FAKE_API\\",\\"org_i
       ],
     )
     assert.ok(!revoked.stderr.includes('sk-pl-'), revoked.stderr)
+  })
+
+  it('refuses a bad --format before a proposal or an undo writes anything', async () => {
+    const before = seen.length
+    const proposal = await run(['propose', '--format', 'yaml'], { stdin: '[{"label": "webhook"}]' })
+    const undo = await run(['undo', 'write-1', '--format', 'yaml'])
+
+    assert.deepEqual(
+      [proposal, undo].map((result) => [result.code, errorCode(result.stderr)]),
+      [
+        [2, 'bad_arguments'],
+        [2, 'bad_arguments'],
+      ],
+    )
+    assert.equal(seen.length, before, 'no request reached the API')
+  })
+
+  it('reports the argument errors nushell finds as bad_arguments with exit 2', async () => {
+    const before = seen.length
+    const results = await Promise.all([run(['get']), run(['list', '--bogus']), run(['list', '--status'])])
+
+    assert.deepEqual(
+      results.map((result) => [result.code, errorCode(result.stderr), result.stderr.includes('nu::parser')]),
+      [
+        [2, 'bad_arguments', false],
+        [2, 'bad_arguments', false],
+        [2, 'bad_arguments', false],
+      ],
+    )
+    assert.match(results[1].stderr, /`promptless-terms list` command doesn't have flag `bogus`/)
+    assert.equal(seen.length, before)
   })
 
   it('works as a nushell module that takes and returns tables', async () => {

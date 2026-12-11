@@ -40,8 +40,12 @@ def fail [message: string]: nothing -> nothing {
     exit (if $line.code == "bad_arguments" { 2 } else { 1 })
 }
 
-# Run `action` and print its result as `format`, or the failure it raises.
+# Run `action` and print its result as `format`, or the failure it raises. `format` is checked
+# first, so a bad one never lets a write happen whose result can't be printed.
 def attempt [format: oneof<string, nothing>, action: closure]: nothing -> nothing {
+    if $format != null and $format not-in ["table", "json", "csv", "tsv"] {
+        fail $"bad_arguments: --format must be table, json, csv, or tsv, not ($format)."
+    }
     try {
         let result = (do $action)
         emit $result $format

@@ -36,14 +36,14 @@ def failure [response: record]: nothing -> string {
     $"($code): ($message)"
 }
 
-# Call the Promptless API with the credential and return the parsed body, or raise the error it answers with.
+# Call the Promptless API with the credential `auth` and return the parsed body, or raise the error it answers with.
 def call [
+    auth: record
     method: string
     path: string
     body?: any
     --content-type: string = "application/json"
 ]: nothing -> any {
-    let auth = (credential)
     let url = $"($auth.api_base_url)/v1($path)"
     let headers = {Authorization: $"Bearer ($auth.token)"}
     let response = try {
@@ -74,10 +74,11 @@ export def list [
     --search: oneof<string, nothing>   # Keep the entries whose labels, definition, abstract, term ID, owner, or open question contain this text, ignoring case
     --needs-decision                   # Keep only entries with an open question
 ]: nothing -> table {
+    let auth = (credential)
     mut entries = []
     mut cursor: oneof<string, nothing> = null
     loop {
-        let page = (call GET $"/terms(query {review_status: $status, label: $label, search: $search, needs_decision: $needs_decision, cursor: $cursor, limit: 500})")
+        let page = (call $auth GET $"/terms(query {review_status: $status, label: $label, search: $search, needs_decision: $needs_decision, cursor: $cursor, limit: 500})")
         $entries = ($entries | append $page.terms)
         if $page.next_cursor == null { break }
         $cursor = $page.next_cursor
@@ -89,14 +90,14 @@ export def list [
 export def get [
     term_id: string   # The entry's term ID
 ]: nothing -> record {
-    (call GET $"/terms/($term_id | url encode)").term
+    (call (credential) GET $"/terms/($term_id | url encode)").term
 }
 
 # An entry's changes, newest first: who made each one, when, and each field it set.
 export def history [
     term_id: string   # The entry's term ID
 ]: nothing -> table {
-    (call GET $"/terms/($term_id | url encode)/history").history
+    (call (credential) GET $"/terms/($term_id | url encode)/history").history
 }
 
 # Propose terms: add proposed entries and revise entries still proposed.
@@ -120,7 +121,7 @@ export def propose [
         "tsv" => "text/tab-separated-values"
         _ => { error make {msg: $"bad_arguments: --input-format must be json, csv, or tsv, not ($text_format)."} }
     }
-    let result = (call POST $"/term-proposals(query {dry_run: $dry_run})" $body --content-type $content_type)
+    let result = (call (credential) POST $"/term-proposals(query {dry_run: $dry_run})" $body --content-type $content_type)
     $result.rows | each {|row| $row | insert write_id $result.write_id }
 }
 
@@ -128,7 +129,7 @@ export def propose [
 export def undo [
     write_id: string   # The write_id of the proposal write
 ]: nothing -> table {
-    (call POST $"/term-writes/($write_id | url encode)/undo").entries
+    (call (credential) POST $"/term-writes/($write_id | url encode)/undo").entries
 }
 
 # The format of a text: json when it starts with [ or {, tsv when its first line has a tab, else csv.

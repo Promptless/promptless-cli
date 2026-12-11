@@ -3,7 +3,7 @@ import { existsSync } from 'node:fs'
 import { describe, it } from 'node:test'
 
 import { LIST_HELP, TERMS_HELP } from './help'
-import { nuDirectory, parseTermsArgs } from './launcher'
+import { nuDirectory, nushellUsageError, parseTermsArgs } from './launcher'
 
 describe('parseTermsArgs', () => {
   it('runs a known subcommand with its arguments, reading stdin only for propose', () => {
@@ -32,5 +32,21 @@ describe('nuDirectory', () => {
   it('finds the module and the CLI script', () => {
     assert.ok(existsSync(`${nuDirectory()}promptless-terms.nu`))
     assert.ok(existsSync(`${nuDirectory()}promptless-terms-cli.nu`))
+  })
+})
+
+describe('nushellUsageError', () => {
+  it('states a nushell parse failure in the words of promptless-terms, and ignores other failures', () => {
+    const report = [
+      'Error: nu::parser::unknown_flag',
+      '',
+      "  x The `promptless-terms-cli.nu list` command doesn't have flag `bogus`.",
+      '   ,-[<commandline>:1:11]',
+    ].join('\n')
+    assert.equal(
+      nushellUsageError(report, 'list'),
+      "The `promptless-terms list` command doesn't have flag `bogus`. Run `promptless-terms list --help`.",
+    )
+    assert.equal(nushellUsageError('promptless-error: {"code":"term_not_found","message":"No entry."}', 'get'), null)
   })
 })
