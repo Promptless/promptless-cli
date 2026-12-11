@@ -16,10 +16,12 @@
     "node": ">=22"
   },
   "bin": {
-    "promptless": "./dist/cli.js"
+    "promptless": "./dist/cli.js",
+    "promptless-terms": "./dist/promptless-terms.js"
   },
   "files": [
     "dist",
+    "nu",
     "README.md",
     "LICENSE"
   ],
@@ -29,10 +31,11 @@
   "scripts": {
     "prepare": "npm run build",
     "promptless": "tsx src/cli.ts",
-    "build": "tsup && chmod +x dist/cli.js",
+    "build": "tsup && chmod +x dist/cli.js dist/promptless-terms.js",
     "typecheck": "tsc --noEmit",
     "test": "node --import tsx --test \"src/**/*.test.ts\"",
-    "export:reference": "tsx scripts/export-reference.ts"
+    "export:reference": "tsx scripts/export-reference.ts",
+    "promptless-terms": "tsx src/terms/main.ts"
   },
   "devDependencies": {
     "@clack/prompts": "^1.8.1",

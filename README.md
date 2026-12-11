@@ -104,6 +104,27 @@ promptless auth token
 
 It checks the key with Promptless first. Without a credential it exits `1` with one `promptless-error:` JSON line on stderr, whose `code` is `not_logged_in`, `auth_failed`, `network_error`, or `api_error`.
 
+### Read and propose terms with promptless-terms
+
+`promptless-terms` reads your organization's term base and proposes entries for people to review on the Promptless dashboard. It never approves, deletes, or changes an approved entry. It gets its credential from `promptless auth token`, so sign in once with `promptless login`.
+
+```sh
+promptless-terms list --status proposed
+promptless-terms list --label login            # the entry that holds "login" as any of its labels
+cat terms.csv | promptless-terms propose --dry-run
+promptless-terms undo <write-id>               # reverse a proposal write
+```
+
+Each command prints a table on a terminal and one JSON object per line otherwise. `--format table|json|csv|tsv` chooses. A failure prints one `promptless-error:` JSON line on stderr and exits `1`, or `2` for a usage error.
+
+`promptless-terms` runs on [nushell](https://www.nushell.sh). It uses `nu` on `PATH` when it is version 0.115.0 or later. Otherwise it downloads nushell 0.115.0 on first use into `~/.cache/promptless/nu` and checks it against the SHA-256 the nushell release publishes. `PROMPTLESS_NU` names another nushell binary. In nushell, `use` the module that `promptless-terms module-path` prints, and every subcommand takes and returns tables:
+
+```nu
+use /path/to/promptless-terms.nu
+promptless-terms list --status proposed | where open_question != null
+open terms.csv | promptless-terms propose --dry-run | where outcome == skipped
+```
+
 ## Releasing
 
 To release, merge a pull request that raises `version` in `package.json`. On every push to `main`, `.github/workflows/release.yml` checks whether that version is on npm. If it is not, the workflow runs the checks, publishes to npm with provenance, tags the commit `v<version>`, and creates a GitHub release. Pushes that leave the version unchanged publish nothing.

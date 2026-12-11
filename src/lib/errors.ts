@@ -21,6 +21,8 @@ export const ERROR_CODES = [
   'cancelled',
   'config_invalid',
   'internal_error',
+  'nu_unavailable',
+  'promptless_cli_missing',
 ] as const
 
 export type ErrorCode = (typeof ERROR_CODES)[number]

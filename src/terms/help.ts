@@ -1,0 +1,213 @@
+// The help promptless-terms prints. scripts/export-reference.ts publishes it as the
+// promptless-terms reference on promptless.ai, so each text reads on its own.
+
+const OUTPUT = `output:
+  A table on a terminal, and one JSON object per line otherwise, for scripts and agents.
+  --format table|json|csv|tsv chooses. In csv and tsv, a list or record cell is written as JSON.`
+
+const FAILURES = `exit codes:
+  0   done
+  1   failed: a \`promptless-error:\` JSON line on stderr gives the reason in "code", such as
+        promptless_cli_missing   the promptless CLI isn't on PATH: run \`npm install -g @promptless/cli\`
+        not_logged_in            run \`promptless login\`, or set PROMPTLESS_CLI_API_SECRET
+        auth_failed              Promptless doesn't accept your API key: run \`promptless login\` again
+        network_error            Promptless can't be reached
+        nu_unavailable           no nushell to run with: install nushell 0.115.0 or later, or set PROMPTLESS_NU
+      or the error code the Promptless API answered with, such as term_not_found
+  2   usage error`
+
+export const TERMS_HELP = `promptless-terms — read and propose terms in your Promptless term base
+
+Your organization's term base lists the terms your docs use, the terms to avoid, and who decides
+each one. Promptless's agents apply its approved entries. promptless-terms reads it and proposes
+entries, for you, your scripts, and your coding agents. People review proposed entries and
+approve them on the Promptless dashboard. promptless-terms never approves, deletes, or changes
+an approved entry.
+
+promptless-terms gets its credential from \`promptless auth token\`, so sign in once with
+\`promptless login\`, or set PROMPTLESS_CLI_API_SECRET in CI. It runs on nushell: it uses \`nu\` on
+PATH when it is version 0.115.0 or later, and otherwise downloads nushell 0.115.0 on first use
+into ~/.cache/promptless/nu and checks its SHA-256. PROMPTLESS_NU names another nushell binary.
+
+usage:
+  promptless-terms <subcommand> [options]
+
+subcommands:
+  list          List the entries that pass your filters
+  get           Show one entry
+  history       Show who changed an entry, when, and how
+  propose       Propose entries from JSON, CSV, or TSV on stdin
+  undo          Reverse a proposal write
+  module-path   Print the path of the nushell module, to \`use\` in nushell
+
+run \`promptless-terms <subcommand> --help\` for subcommand-specific options.
+
+in nushell:
+  Import the module from the path \`promptless-terms module-path\` prints, and each subcommand
+  takes and returns tables:
+
+    use /path/to/promptless-terms.nu
+    promptless-terms list --status proposed | where open_question != null
+    open terms.csv | promptless-terms propose --dry-run | where outcome == skipped
+`
+
+export const LIST_HELP = `promptless-terms list — list the entries of your term base that pass your filters
+
+Reads every entry that passes the filters, ordered by label, ignoring case.
+
+usage:
+  promptless-terms list [options]
+
+options:
+  --status proposed|approved   Keep only proposed or only approved entries
+  --label <text>               Keep the entries that hold this text as their label, an alternate
+                               label, or a rejected label, ignoring case. Use it to look a term up.
+  --search <text>              Keep the entries whose labels, definition, abstract, term ID, owner,
+                               or open question contain this text, ignoring case
+  --needs-decision             Keep only entries with an open question
+  --format table|json|csv|tsv  Output format
+  -h, --help                   Show this help
+
+Each entry has term_id, language, label, definition, abstract, alt_labels (other terms writers
+may also use), hidden_labels (terms to avoid), broader, narrower, related_terms, see,
+scope_note, review_status, owner, open_question, rank, sources, created_at, and updated_at.
+
+${OUTPUT}
+
+${FAILURES}
+`
+
+export const GET_HELP = `promptless-terms get — show one entry of your term base
+
+usage:
+  promptless-terms get <term-id> [options]
+
+arguments:
+  <term-id>   The entry's term ID, as term_id in \`promptless-terms list\`. To find an entry by
+              any of its labels, use \`promptless-terms list --label <text>\`.
+
+options:
+  --format table|json|csv|tsv  Output format
+  -h, --help                   Show this help
+
+${OUTPUT}
+
+${FAILURES}
+`
+
+export const HISTORY_HELP = `promptless-terms history — show who changed an entry, when, and how
+
+Lists the entry's changes, newest first. A deleted entry keeps its history.
+
+usage:
+  promptless-terms history <term-id> [options]
+
+arguments:
+  <term-id>   The entry's term ID
+
+options:
+  --format table|json|csv|tsv  Output format
+  -h, --help                   Show this help
+
+Each change has term_id, action (create, update, delete, or import), actor_kind (user,
+api_key, or agent_session), actor_id (the user ID, the API key ID, or the agent session's
+handle), changed_at, and changes, which maps each field the change set to {"from", "to"}.
+
+${OUTPUT}
+
+${FAILURES}
+`
+
+export const PROPOSE_HELP = `promptless-terms propose — propose entries for your term base
+
+Reads proposals on stdin and writes them as proposed entries. A proposal matches an entry by
+term_id, else by label, ignoring case. A proposal that matches no entry adds a proposed entry.
+One that matches a proposed entry revises it. One that matches an approved entry is skipped,
+with that entry's term_id, because a person approves and changes approved entries on the
+Promptless dashboard. A skipped proposal writes nothing, and the others still write.
+
+usage:
+  promptless-terms propose [options] < proposals
+
+input:
+  A JSON array of proposals, or a CSV or TSV table with the columns the dashboard's term import
+  reads: Term, Concept, Language, Definition, Alternate labels, Rejected labels, Scope note,
+  Owner, Needs decision, Rank, Broader terms, Related terms, and Sources. A JSON proposal has
+  label and, optionally, term_id, language, definition, alt_labels, hidden_labels, scope_note,
+  owner, open_question, rank, broader and related_terms (as labels), and sources (each
+  {title, url, quote}).
+  The format is detected from the input: JSON when it starts with [ or {, TSV when its first
+  line has a tab, and CSV otherwise. Up to 5 MB.
+
+options:
+  --dry-run                     Show what would happen without writing anything
+  --input-format json|csv|tsv   The input's format, when detection would get it wrong
+  --format table|json|csv|tsv   Output format
+  -h, --help                    Show this help
+
+Returns one row per proposal, in input order: label, outcome (added, updated, unchanged, or
+skipped), term_id, reason (why it was skipped), warnings, and write_id. Pass write_id to
+\`promptless-terms undo\` to reverse the write. write_id is null for a dry run or a write that
+changed nothing.
+
+examples:
+  cat terms.csv | promptless-terms propose --dry-run
+  echo '[{"label": "sign in", "hidden_labels": ["login"]}]' | promptless-terms propose
+
+${OUTPUT}
+
+${FAILURES}
+`
+
+export const UNDO_HELP = `promptless-terms undo — reverse a proposal write
+
+Deletes the entries the write added and gives the entries it revised back their earlier fields.
+Only entries that are still proposed and that no later write changed are reversed. Each other
+entry is kept, with the reason: changed_since, approved, or deleted. When another entry now
+holds a label a revised entry would take back, the undo changes nothing and fails with
+label_in_use. Only the credential that made a write can undo it.
+
+usage:
+  promptless-terms undo <write-id> [options]
+
+arguments:
+  <write-id>   The write_id that \`promptless-terms propose\` returned
+
+options:
+  --format table|json|csv|tsv  Output format
+  -h, --help                   Show this help
+
+Returns one row per entry the write touched: term_id, outcome (undone or kept), and reason.
+
+${OUTPUT}
+
+${FAILURES}
+`
+
+export const MODULE_PATH_HELP = `promptless-terms module-path — print the path of the promptless-terms nushell module
+
+Prints the absolute path of promptless-terms.nu. In nushell, import it with \`use\` and that path,
+for example in your config.nu. Each promptless-terms subcommand is then a nushell command that
+takes and returns tables:
+
+  use /path/to/promptless-terms.nu
+  promptless-terms list --label login
+
+usage:
+  promptless-terms module-path
+
+options:
+  -h, --help   Show this help
+`
+
+/** Each subcommand of promptless-terms, with its summary and help. */
+export const TERMS_SUBCOMMANDS = [
+  { name: 'list', summary: 'List the entries that pass your filters', help: LIST_HELP },
+  { name: 'get', summary: 'Show one entry', help: GET_HELP },
+  { name: 'history', summary: 'Show who changed an entry, when, and how', help: HISTORY_HELP },
+  { name: 'propose', summary: 'Propose entries from JSON, CSV, or TSV on stdin', help: PROPOSE_HELP },
+  { name: 'undo', summary: 'Reverse a proposal write', help: UNDO_HELP },
+  { name: 'module-path', summary: 'Print the path of the nushell module', help: MODULE_PATH_HELP },
+] as const
+
+export const TERMS_SUMMARY = 'Read and propose terms in your Promptless term base'

@@ -1,0 +1,64 @@
+// What the promptless-terms launcher does with its arguments, and where the package keeps its
+// nushell module.
+
+import { existsSync } from 'node:fs'
+import { fileURLToPath } from 'node:url'
+
+import { TERMS_HELP, TERMS_SUBCOMMANDS } from './help'
+
+export type ParsedTermsArgs =
+  | { kind: 'help'; text: string }
+  | { kind: 'module-path' }
+  | { kind: 'run'; argv: string[]; readsStdin: boolean }
+  | { kind: 'usage_error'; message: string; help: string }
+
+/** Parse the arguments of promptless-terms. */
+export function parseTermsArgs(argv: string[]): ParsedTermsArgs {
+  const subcommand = argv[0]
+  if (subcommand === undefined) return { kind: 'usage_error', message: 'missing subcommand', help: TERMS_HELP }
+  if (subcommand === '-h' || subcommand === '--help' || subcommand === 'help') return { kind: 'help', text: TERMS_HELP }
+  const known = TERMS_SUBCOMMANDS.find((entry) => entry.name === subcommand)
+  if (known === undefined) {
+    return { kind: 'usage_error', message: `unknown subcommand '${subcommand}'`, help: TERMS_HELP }
+  }
+  if (argv.includes('-h') || argv.includes('--help')) return { kind: 'help', text: known.help }
+  if (subcommand === 'module-path') {
+    return argv.length === 1
+      ? { kind: 'module-path' }
+      : { kind: 'usage_error', message: `unknown option ${argv[1]}`, help: known.help }
+  }
+  return { kind: 'run', argv, readsStdin: subcommand === 'propose' }
+}
+
+/** The package's nu/ directory: beside dist/ when installed, and at the repository root in development. */
+export function nuDirectory(): string {
+  for (const relative of ['../nu/', '../../nu/']) {
+    const candidate = fileURLToPath(new URL(relative, import.meta.url))
+    if (existsSync(`${candidate}promptless-terms.nu`)) return candidate
+  }
+  throw new Error('the promptless-terms nushell module is missing from the package')
+}
+
+/** Why a nushell run failed to parse: the caller's arguments, or the package's own scripts. */
+export type NushellParseFailure = { kind: 'arguments'; message: string } | { kind: 'scripts'; message: string }
+
+/**
+ * Classify a nushell run that exited 1 with a parse report, or return null for any other failure.
+ * nushell names a parse failure with a `nu::parser::` code, states it on its `x` line, and points
+ * at its source: `<commandline>` for the subcommand's arguments, such as a missing argument or an
+ * unknown flag, and a file path for a failure in promptless-terms.nu or promptless-terms-cli.nu
+ * themselves, as a nushell release that changed a command the scripts use would cause.
+ */
+export function nushellParseFailure(stderr: string, subcommand: string): NushellParseFailure | null {
+  if (!/nu::parser::[a-z_]+/.test(stderr)) return null
+  if (!/,-\[<commandline>:/.test(stderr)) {
+    return {
+      kind: 'scripts',
+      message:
+        'This nushell could not parse the promptless-terms scripts, which are written for nushell 0.115.0. Put nushell 0.115.0 on PATH, or set PROMPTLESS_NU to it.',
+    }
+  }
+  const stated = /^\s*[x×] (.+)$/m.exec(stderr)?.[1]?.trim() ?? 'The arguments are not valid.'
+  const message = stated.replace(/`promptless-terms-cli\.nu /g, '`promptless-terms ')
+  return { kind: 'arguments', message: `${message} Run \`promptless-terms ${subcommand} --help\`.` }
+}
