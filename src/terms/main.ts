@@ -2,13 +2,14 @@
 // The promptless-terms launcher. It answers --help and module-path itself, then runs the
 // nushell CLI script in the package's nu/ directory with the subcommand and its arguments,
 // passing stdin, stdout, and the exit code through, and stderr once nushell exits. An argument
-// error nushell reports itself becomes a bad_arguments line and exit 2.
+// error nushell reports itself becomes a bad_arguments line and exit 2. A nushell that can't
+// parse the package's own scripts gets a nu_unavailable line after its report.
 
 import { spawn } from 'node:child_process'
 
 import { formatErrorLine } from '../lib/errors'
 import { NuUnavailableError, resolveNu } from '../lib/nu'
-import { nuDirectory, nushellUsageError, parseTermsArgs } from './launcher'
+import { nuDirectory, nushellParseFailure, parseTermsArgs } from './launcher'
 
 async function main(): Promise<void> {
   const parsed = parseTermsArgs(process.argv.slice(2))
@@ -49,12 +50,15 @@ async function main(): Promise<void> {
     process.exit(1)
   })
   child.on('close', (code, signal) => {
-    const usage = code === 1 ? nushellUsageError(stderr, parsed.argv[0]) : null
-    if (usage !== null) {
-      process.stderr.write(`${formatErrorLine({ code: 'bad_arguments', message: usage })}\n`)
+    const failure = code === 1 ? nushellParseFailure(stderr, parsed.argv[0]) : null
+    if (failure?.kind === 'arguments') {
+      process.stderr.write(`${formatErrorLine({ code: 'bad_arguments', message: failure.message })}\n`)
       process.exit(2)
     }
     process.stderr.write(stderr)
+    if (failure?.kind === 'scripts') {
+      process.stderr.write(`${formatErrorLine({ code: 'nu_unavailable', message: failure.message })}\n`)
+    }
     process.exit(code ?? (signal === null ? 1 : 128))
   })
 }

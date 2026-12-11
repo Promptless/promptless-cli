@@ -39,14 +39,26 @@ export function nuDirectory(): string {
   throw new Error('the promptless-terms nushell module is missing from the package')
 }
 
+/** Why a nushell run failed to parse: the caller's arguments, or the package's own scripts. */
+export type NushellParseFailure = { kind: 'arguments'; message: string } | { kind: 'scripts'; message: string }
+
 /**
- * The usage error for a nushell run that exited 1 because nushell couldn't parse the subcommand's
- * arguments, such as a missing argument or an unknown flag, or null for any other failure.
- * nushell names such a failure with a `nu::parser::` code and states it on its `x` line.
+ * Classify a nushell run that exited 1 with a parse report, or return null for any other failure.
+ * nushell names a parse failure with a `nu::parser::` code, states it on its `x` line, and points
+ * at its source: `<commandline>` for the subcommand's arguments, such as a missing argument or an
+ * unknown flag, and a file path for a failure in promptless-terms.nu or promptless-terms-cli.nu
+ * themselves, as a nushell release that changed a command the scripts use would cause.
  */
-export function nushellUsageError(stderr: string, subcommand: string): string | null {
+export function nushellParseFailure(stderr: string, subcommand: string): NushellParseFailure | null {
   if (!/nu::parser::[a-z_]+/.test(stderr)) return null
+  if (!/,-\[<commandline>:/.test(stderr)) {
+    return {
+      kind: 'scripts',
+      message:
+        'This nushell could not parse the promptless-terms scripts, which are written for nushell 0.115.0. Put nushell 0.115.0 on PATH, or set PROMPTLESS_NU to it.',
+    }
+  }
   const stated = /^\s*[x×] (.+)$/m.exec(stderr)?.[1]?.trim() ?? 'The arguments are not valid.'
   const message = stated.replace(/`promptless-terms-cli\.nu /g, '`promptless-terms ')
-  return `${message} Run \`promptless-terms ${subcommand} --help\`.`
+  return { kind: 'arguments', message: `${message} Run \`promptless-terms ${subcommand} --help\`.` }
 }

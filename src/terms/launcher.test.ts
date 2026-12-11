@@ -3,7 +3,7 @@ import { existsSync } from 'node:fs'
 import { describe, it } from 'node:test'
 
 import { LIST_HELP, TERMS_HELP } from './help'
-import { nuDirectory, nushellUsageError, parseTermsArgs } from './launcher'
+import { nuDirectory, nushellParseFailure, parseTermsArgs } from './launcher'
 
 describe('parseTermsArgs', () => {
   it('runs a known subcommand with its arguments, reading stdin only for propose', () => {
@@ -35,18 +35,31 @@ describe('nuDirectory', () => {
   })
 })
 
-describe('nushellUsageError', () => {
-  it('states a nushell parse failure in the words of promptless-terms, and ignores other failures', () => {
+describe('nushellParseFailure', () => {
+  it('states an argument error on the command line in the words of promptless-terms', () => {
     const report = [
       'Error: nu::parser::unknown_flag',
       '',
       "  x The `promptless-terms-cli.nu list` command doesn't have flag `bogus`.",
       '   ,-[<commandline>:1:11]',
     ].join('\n')
-    assert.equal(
-      nushellUsageError(report, 'list'),
-      "The `promptless-terms list` command doesn't have flag `bogus`. Run `promptless-terms list --help`.",
-    )
-    assert.equal(nushellUsageError('promptless-error: {"code":"term_not_found","message":"No entry."}', 'get'), null)
+    assert.deepEqual(nushellParseFailure(report, 'list'), {
+      kind: 'arguments',
+      message: "The `promptless-terms list` command doesn't have flag `bogus`. Run `promptless-terms list --help`.",
+    })
+  })
+
+  it("tells a parse failure in the package's own scripts apart, and ignores other failures", () => {
+    // What nushell 0.115.0 reports when a command the module uses doesn't take a flag.
+    const report = [
+      'Error: nu::parser::unknown_flag',
+      '',
+      "  x The `str trim` command doesn't have flag `no-such-flag`.",
+      '     ,-[/usr/lib/node_modules/@promptless/cli/nu/promptless-terms.nu:137:42]',
+    ].join('\n')
+    const failure = nushellParseFailure(report, 'list')
+    assert.equal(failure?.kind, 'scripts')
+    assert.match(failure?.message ?? '', /PROMPTLESS_NU/)
+    assert.equal(nushellParseFailure('promptless-error: {"code":"term_not_found","message":"No entry."}', 'get'), null)
   })
 })
