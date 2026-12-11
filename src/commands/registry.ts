@@ -4,6 +4,7 @@ import { HELP as AGENTVIEW_HELP, runAgentView } from './agentview'
 import { HELP as LOGIN_HELP, runLogin } from './login'
 import { HELP as LOGOUT_HELP, runLogout } from './logout'
 import { HELP as WHOAMI_HELP, runWhoami } from './whoami'
+import { HELP as AUTH_HELP, TOKEN_HELP, runAuth } from './auth'
 import { FIND_HELP, HELP as PEOPLE_HELP, runPeople } from './people'
 import { runSetup } from './setup/index'
 
@@ -49,6 +50,19 @@ export const COMMANDS: CommandEntry[] = [
     summary: 'Show the currently authenticated user',
     help: WHOAMI_HELP,
     run: runWhoami,
+  },
+  {
+    name: 'auth',
+    summary: 'Give other tools a credential for the Promptless API',
+    help: AUTH_HELP,
+    subcommands: [
+      {
+        name: 'token',
+        summary: 'Print a credential for the Promptless API as JSON',
+        help: TOKEN_HELP,
+      },
+    ],
+    run: runAuth,
   },
   {
     name: 'people',

@@ -87,6 +87,11 @@ case $state in
           '--json[output JSON]' \\
           '(-h --help)'{-h,--help}'[show help]'
         ;;
+      auth)
+        _arguments \\
+          '1:subcommand:(token)' \\
+          '(-h --help)'{-h,--help}'[show help]'
+        ;;
       people)
         _arguments \\
           '1:subcommand:(find)' \\
@@ -147,6 +152,13 @@ _promptless_complete() {
         COMPREPLY=($(compgen -W "--json -h --help" -- "$cur"))
       fi
       ;;
+    auth)
+      if [ "$cword" -eq 2 ]; then
+        COMPREPLY=($(compgen -W "token" -- "$cur"))
+      elif [[ "$cur" == -* ]]; then
+        COMPREPLY=($(compgen -W "-h --help" -- "$cur"))
+      fi
+      ;;
     people)
       if [ "$cword" -eq 2 ]; then
         COMPREPLY=($(compgen -W "find" -- "$cur"))
@@ -193,6 +205,8 @@ function fishScript(): string {
     "complete -c promptless -n '__fish_seen_subcommand_from logout' -s h -l help -d 'Show help'",
     "complete -c promptless -n '__fish_seen_subcommand_from whoami' -l json -d 'Output JSON'",
     "complete -c promptless -n '__fish_seen_subcommand_from whoami' -s h -l help -d 'Show help'",
+    "complete -c promptless -n '__fish_seen_subcommand_from auth; and not __fish_seen_subcommand_from token' -a token -d 'Print an API credential as JSON'",
+    "complete -c promptless -n '__fish_seen_subcommand_from auth' -s h -l help -d 'Show help'",
     "complete -c promptless -n '__fish_seen_subcommand_from people; and not __fish_seen_subcommand_from find' -a find -d 'Find who has an account'",
     "complete -c promptless -n '__fish_seen_subcommand_from people' -l system -x -a 'slack jira github gitlab email dashboard linear name' -d 'System the account belongs to'",
     "complete -c promptless -n '__fish_seen_subcommand_from people' -l id -x -d 'Account to look up'",

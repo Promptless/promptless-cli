@@ -93,6 +93,17 @@ Ada Lovelace (7c1f0e9a-2b3d-4e5f-8a9b-0c1d2e3f4a5b)
 
 Exit codes: `0` at least one person has the account, `1` nobody has it or the lookup failed, `2` usage error.
 
+### Give other tools a credential
+
+`promptless auth token` prints one JSON object with the API key the CLI uses, the API's base URL, the organization, and when the token expires (`null`: it lasts as long as your sign-in). Tools that work with Promptless call it instead of reading the stored key, so signing in once with `promptless login`, or setting `PROMPTLESS_CLI_API_SECRET` in CI, signs every tool in:
+
+```sh
+promptless auth token
+{"token":"sk-pl-...","api_base_url":"https://api.gopromptless.ai","org_id":"org_...","expires_at":null}
+```
+
+It checks the key with Promptless first. Without a credential it exits `1` with one `promptless-error:` JSON line on stderr, whose `code` is `not_logged_in`, `auth_failed`, `network_error`, or `api_error`.
+
 ## Releasing
 
 To release, merge a pull request that raises `version` in `package.json`. On every push to `main`, `.github/workflows/release.yml` checks whether that version is on npm. If it is not, the workflow runs the checks, publishes to npm with provenance, tags the commit `v<version>`, and creates a GitHub release. Pushes that leave the version unchanged publish nothing.
