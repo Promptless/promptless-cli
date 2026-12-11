@@ -2,7 +2,7 @@ import { unlinkSync } from 'node:fs'
 
 import { loadConfigFile, resolveConfigFilePath, saveConfigFile } from '../lib/config'
 
-const HELP = `promptless logout — remove the cached API key
+export const HELP = `promptless logout — remove the cached API key
 
 usage:
   promptless logout [options]

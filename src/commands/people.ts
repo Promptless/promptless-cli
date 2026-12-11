@@ -8,7 +8,7 @@ import {
 import type { FindPeopleOptions, PeopleSystem, Person } from '../lib/api'
 import { getApiSecret } from '../lib/config'
 
-const HELP = `promptless people — look people up in your Promptless people directory
+export const HELP = `promptless people — look people up in your Promptless people directory
 
 The directory links each person's accounts across Slack, Jira, GitHub, GitLab,
 email, Linear, and the Promptless dashboard, so scripts and coding agents can
@@ -23,7 +23,7 @@ subcommands:
 run \`promptless people <subcommand> --help\` for subcommand-specific options.
 `
 
-const FIND_HELP = `promptless people find — find who has an account in one system
+export const FIND_HELP = `promptless people find — find who has an account in one system
 
 usage:
   promptless people find --system <system> --id <account> [--json]

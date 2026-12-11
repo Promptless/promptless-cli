@@ -52,7 +52,7 @@ function parseArgs(argv: string[]): Args {
   return { mode, files, color, format, pandocFrom, showHelp }
 }
 
-const HELP = `promptless slop-cop — detect LLM prose tells in text files
+export const HELP = `promptless slop-cop — detect LLM prose tells in text files
 
 usage:
   promptless slop-cop [options] <file>...
