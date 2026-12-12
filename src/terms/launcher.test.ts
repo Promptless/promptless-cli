@@ -6,13 +6,14 @@ import { LIST_HELP, TERMS_HELP } from './help'
 import { nuDirectory, nushellParseFailure, parseTermsArgs } from './launcher'
 
 describe('parseTermsArgs', () => {
-  it('runs a known subcommand with its arguments, reading stdin only for propose', () => {
+  it('runs a known subcommand with its arguments, reading stdin only for propose and revise', () => {
     assert.deepEqual(parseTermsArgs(['list', '--status', 'proposed']), {
       kind: 'run',
       argv: ['list', '--status', 'proposed'],
       readsStdin: false,
     })
     assert.deepEqual(parseTermsArgs(['propose', '--dry-run']), { kind: 'run', argv: ['propose', '--dry-run'], readsStdin: true })
+    assert.deepEqual(parseTermsArgs(['revise', 'api-key']), { kind: 'run', argv: ['revise', 'api-key'], readsStdin: true })
   })
 
   it('answers help itself', () => {
