@@ -106,7 +106,7 @@ It checks the key with Promptless first. Without a credential it exits `1` with 
 
 ### Read, propose, revise, and check terms with promptless-terms
 
-`promptless-terms` reads your organization's term base, proposes entries for people to review on the Promptless dashboard, revises entries that are still proposed, and checks your docs against its approved entries. A proposal only adds to an entry. A revision sets the fields you name, so it is how you remove a label or a source. It never approves, deletes, or changes an approved entry. It gets its credential from `promptless auth token`, so sign in once with `promptless login`.
+`promptless-terms` reads your organization's term base, proposes entries for people to review on the Promptless dashboard, revises entries that are still proposed, checks your docs against its approved entries, and writes them into your Vale setup. A proposal only adds to an entry. A revision sets the fields you name, so it is how you remove a label or a source. It never approves, deletes, or changes an approved entry. It gets its credential from `promptless auth token`, so sign in once with `promptless login`.
 
 ```sh
 promptless-terms list --status proposed
@@ -116,7 +116,7 @@ echo '{"sources": []}' | promptless-terms revise api-key   # set fields on a pro
 promptless-terms undo <write-id>               # reverse a proposal write or a revision
 ```
 
-`promptless-terms lint` checks the docs a branch changes against the approved entries, the way Promptless's agents check the docs they write. Run it in your docs repository on a pull request branch:
+`promptless-terms lint` checks the docs a branch changes against the approved entries, the way Promptless's agents check the docs they write. Try it in your docs repository on a branch, before you open a pull request:
 
 ```sh
 npm i -g @promptless/cli
@@ -124,11 +124,32 @@ promptless login
 promptless-terms lint --base main
 ```
 
-It reports each place the branch's added or changed lines use a term to avoid, a banned term, a term cased differently from its entry, or an acronym not spelled out on first use. `--all-lines` reports every line of the changed files, and `promptless-terms lint <file>...` checks the files you name. lint renders the approved entries into a Vale style with [manni](https://github.com/hawkeyexl/manni) and checks the files with [Vale](https://vale.sh), in a temporary directory: it writes nothing into your repository and doesn't use your own `.vale.ini`. It applies the entries for every collection and those limited to the collection the `origin` remote names, such as `acme/docs`; `--collection` names another. It exits `3` when it finds an error-level alert. In GitHub Actions, check out with `fetch-depth: 0` and pass `--format github` to annotate the pull request.
+It reports each place the branch's added or changed lines use a term to avoid, a banned term, a term cased differently from its entry, or an acronym not spelled out on first use, then says what it checked and what to do next. `--all-lines` reports every line of the changed files, and `promptless-terms lint <file>...` checks the files you name. It applies the entries for every collection and those limited to the collection the `origin` remote names, such as `acme/docs`; `--collection` names another. It exits `3` when it finds an error-level alert.
 
-lint uses `vale` on `PATH` when it is version 3.23.0 or later, and otherwise downloads Vale 3.23.0 on first use into `~/.cache/promptless/vale` and checks its SHA-256. It uses `manni` on `PATH` when it is version 4.34.0 or later, and otherwise installs manni 4.34.0 with npm on first use into `~/.cache/promptless/manni`, from a lockfile in this package that pins every dependency's hash. `PROMPTLESS_VALE` and `PROMPTLESS_MANNI` name other binaries.
+lint renders the approved entries into a Vale style named `Terms` with [manni](https://github.com/hawkeyexl/manni), and checks the files with [Vale](https://vale.sh). Which Vale config it uses depends on your repository:
 
-Each command prints a table on a terminal and one JSON object per line otherwise. `--format table|json|csv|tsv` chooses. A failure prints one `promptless-error:` JSON line on stderr and exits `1`, or `2` for a usage error.
+- **No Vale config:** Vale applies the `Terms` style alone, in a temporary directory. lint writes nothing into your repository.
+- **A Vale config with the `Terms` style `vale-sync` writes:** lint runs Vale with your config and reports the `Terms` alerts, so your formats, globs, ignored files, and `Terms` levels such as `Terms.Deprecated = error` apply. When that style differs from the term base, lint checks with the current entries and says so.
+- **A Vale config without the `Terms` style:** Vale applies the `Terms` style alone, and lint suggests `vale-sync`. On a terminal, it offers to run it.
+- **Your own style named `Terms`:** Vale applies the `Terms` style alone, and lint says why.
+
+To keep checking terms, add them to your Vale setup with `promptless-terms vale-sync`. It writes the approved entries into your `StylesPath` as the `Terms` style and adds `Terms` to each section of your `.vale.ini` that names styles, so `vale` checks terms in your editor and in CI with the rest of your rules. It shows the change and asks first; `--dry-run --format json` prints the plan, `--yes` writes without asking, and `--check` exits `3` when the style is out of date. It compares your own substitution rules and vocabularies with the term base, and won't write while one of your rules demands the opposite of an entry, unless you pass `--allow-conflicts`. It never edits your rules, your vocabularies, or `.gitignore`.
+
+Whether to commit the `Terms` directory is your choice. Committed, `vale` needs no Promptless credential, but Promptless's agents and style scans also use the committed style in place of the term base's own rules in that repository, so run `vale-sync --yes` again and commit after the term base changes. Not committed, CI writes it before running `vale`:
+
+```yaml
+- run: npm install --global @promptless/cli
+- run: promptless-terms vale-sync --yes
+  env:
+    PROMPTLESS_CLI_API_SECRET: ${{ secrets.PROMPTLESS_CLI_API_SECRET }}
+- run: vale docs
+```
+
+Promptless's agents already apply your repository's own Vale config and styles in the pull requests they open there. To add your word pairs to the term base, propose them with `promptless-terms propose`.
+
+lint and vale-sync use `vale` on `PATH` when it is version 3.23.0 or later, and otherwise downloads Vale 3.23.0 on first use into `~/.cache/promptless/vale` and checks its SHA-256. It uses `manni` on `PATH` when it is version 4.34.0 or later, and otherwise installs manni 4.34.0 with npm on first use into `~/.cache/promptless/manni`, from a lockfile in this package that pins every dependency's hash. `PROMPTLESS_VALE` and `PROMPTLESS_MANNI` name other binaries.
+
+Each command prints a table on a terminal and one JSON object per line otherwise. `--format table|json|csv|tsv` chooses. A failure prints one `promptless-error:` JSON line on stderr and exits `1`, or `2` for a usage error. For scripts and coding agents, lint and vale-sync also print a `promptless-warning:` JSON line on stderr for each condition that changed how they ran, with a `code`, a `message`, and `next`, a command to run that writes nothing; lint ends stderr with a `promptless-summary:` JSON line that says what it checked.
 
 `promptless-terms` runs on [nushell](https://www.nushell.sh). It uses `nu` on `PATH` when it is version 0.115.0 or later. Otherwise it downloads nushell 0.115.0 on first use into `~/.cache/promptless/nu` and checks it against the SHA-256 the nushell release publishes. `PROMPTLESS_NU` names another nushell binary. In nushell, `use` the module that `promptless-terms module-path` prints, and every subcommand takes and returns tables:
 
@@ -137,6 +158,7 @@ use /path/to/promptless-terms.nu
 promptless-terms list --status proposed | where open_question != null
 open terms.csv | promptless-terms propose --dry-run | where outcome == skipped
 promptless-terms lint --base main | where severity == error
+promptless-terms vale-sync --dry-run | get conflicts
 ```
 
 ## Releasing
