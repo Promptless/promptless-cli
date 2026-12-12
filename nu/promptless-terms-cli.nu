@@ -149,7 +149,7 @@ def "main lint" [
     }
     if not (interactive) { print --stderr $"promptless-summary: ($run.summary | to json --raw)" }
     if $offer and (ask "Add your term base to your Vale setup, so `vale`, your editor, and CI check it? This runs `promptless-terms vale-sync`.") {
-        try { sync-interactively {} } catch {|error| check note vale-sync ($error.msg | str replace --regex '^[a-z_]+: ' '') }
+        try { sync-interactively {collection: $collection} } catch {|error| check note vale-sync ($error.msg | str replace --regex '^[a-z_]+: ' '') }
     }
     exit (if ($run.alerts | any {|alert| $alert.severity == "error" }) { 3 } else { 0 })
 }
