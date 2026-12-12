@@ -56,6 +56,22 @@ describe('resolveManni', () => {
     assert.equal(existsSync(join(cacheDir, MANNI_VERSION)), false)
   })
 
+  it('uses the install another run kept meanwhile, and refuses a kept directory with no manni in it', () => {
+    const cacheDir = mkdtempSync(join(tmpdir(), 'manni-cache-'))
+    const expected = join(cacheDir, MANNI_VERSION, 'node_modules', '.bin', 'manni')
+    const racing = (directory: string): void => {
+      fakeInstall(MANNI_VERSION)(join(cacheDir, MANNI_VERSION))
+      fakeInstall(MANNI_VERSION)(directory)
+    }
+
+    assert.equal(resolveManni({ env: NO_MANNI, cacheDir, install: racing }), expected)
+    assert.deepEqual(readdirSync(cacheDir), [MANNI_VERSION])
+
+    const stale = mkdtempSync(join(tmpdir(), 'manni-cache-'))
+    mkdirSync(join(stale, MANNI_VERSION, 'node_modules'), { recursive: true })
+    assert.throws(() => resolveManni({ env: NO_MANNI, cacheDir: stale, install: fakeInstall(MANNI_VERSION) }), ManniUnavailableError)
+  })
+
   it('pins manni at MANNI_VERSION in the lockfile, with an integrity hash for every package', () => {
     const lock = JSON.parse(readFileSync(join(manniDirectory(), 'package-lock.json'), 'utf8')) as {
       packages: Record<string, { version?: string; integrity?: string; link?: boolean }>

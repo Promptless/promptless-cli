@@ -343,6 +343,17 @@ describe('lint.nu', () => {
       '-x',
       '+y',
       '+z',
+      'diff --git a/my doc.md b/my doc.md',
+      '--- a/my doc.md\t',
+      '+++ b/my doc.md\t',
+      '@@ -2,0 +3 @@',
+      '+w',
+      'diff --git "a/sp \\"q.md" "b/sp \\"q.md"',
+      '--- "a/sp \\"q.md"\t',
+      '+++ "b/sp \\"q.md"\t',
+      '@@ -1 +1 @@',
+      '-v',
+      '+u',
       '',
     ].join('\n')
     writeFileSync(join(tmpdir(), 'lint-test.diff'), diff)
@@ -356,6 +367,8 @@ describe('lint.nu', () => {
         ],
       },
       { file: 'we"ird.md', ranges: [{ start: 1, end: 2 }] },
+      { file: 'my doc.md', ranges: [{ start: 3, end: 3 }] },
+      { file: 'sp "q.md', ranges: [{ start: 1, end: 1 }] },
     ])
   })
 

@@ -27,8 +27,10 @@ export def format-of [path: string]: nothing -> oneof<record, nothing> {
 }
 
 # A path as Git's diff header writes it: C-quoted, as JSON reads it, when it holds a quote,
-# a backslash, or a control character.
+# a backslash, or a control character, and followed by a tab when it holds a space. A tab in the
+# path itself is quoted, so a trailing one is always Git's.
 def unquote [path: string]: nothing -> string {
+    let path = ($path | str replace --regex '\t$' '')
     if ($path | str starts-with '"') { try { $path | from json } catch { $path } } else { $path }
 }
 

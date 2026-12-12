@@ -64,7 +64,8 @@ async function main(): Promise<void> {
   const script = `${nuDirectory()}promptless-terms-cli.nu`
   // stderr is held until nushell exits, so that an argument error nushell reports itself becomes
   // the same bad_arguments line and exit 2 as the launcher's own. The script writes stderr only
-  // when it fails, so holding it delays nothing a caller reads while a command runs.
+  // when it fails and for lint's notes on what it checked and skipped, so holding it delays
+  // nothing a caller acts on while a command runs.
   const child = spawn(nu, ['--no-config-file', ...(parsed.readsStdin ? ['--stdin'] : []), script, ...parsed.argv], {
     stdio: ['inherit', 'inherit', 'pipe'],
     env,

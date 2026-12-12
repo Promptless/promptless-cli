@@ -87,8 +87,17 @@ export function resolveManni(opts: ResolveManniOptions = {}): string {
     if (version !== MANNI_VERSION || !existsSync(join(work, 'node_modules', '.bin', 'manni'))) {
       throw new ManniUnavailableError(`The manni ${MANNI_VERSION} install has no manni ${MANNI_VERSION} in it.`)
     }
-    // Another run may have installed it meanwhile; its copy is as good as this one.
-    if (!existsSync(installed)) renameSync(work, installed)
+    try {
+      renameSync(work, installed)
+    } catch (err) {
+      // Another run may have installed it meanwhile; its copy is as good as this one.
+      if (!existsSync(cached)) {
+        const reason = err instanceof Error ? err.message : String(err)
+        throw new ManniUnavailableError(
+          `Could not keep the manni ${MANNI_VERSION} install in ${installed}: ${reason}. Delete that directory and run lint again.`,
+        )
+      }
+    }
   } finally {
     rmSync(work, { recursive: true, force: true })
   }
