@@ -9,7 +9,7 @@ import { TERMS_HELP, TERMS_SUBCOMMANDS } from './help'
 export type ParsedTermsArgs =
   | { kind: 'help'; text: string }
   | { kind: 'module-path' }
-  | { kind: 'run'; argv: string[]; readsStdin: boolean }
+  | { kind: 'run'; argv: string[]; readsStdin: boolean; lints: boolean }
   | { kind: 'usage_error'; message: string; help: string }
 
 /** Parse the arguments of promptless-terms. */
@@ -27,7 +27,12 @@ export function parseTermsArgs(argv: string[]): ParsedTermsArgs {
       ? { kind: 'module-path' }
       : { kind: 'usage_error', message: `unknown option ${argv[1]}`, help: known.help }
   }
-  return { kind: 'run', argv, readsStdin: subcommand === 'propose' || subcommand === 'revise' }
+  return {
+    kind: 'run',
+    argv,
+    readsStdin: subcommand === 'propose' || subcommand === 'revise',
+    lints: subcommand === 'lint' || subcommand === 'vale-sync',
+  }
 }
 
 /** The package's nu/ directory: beside dist/ when installed, and at the repository root in development. */
@@ -37,6 +42,16 @@ export function nuDirectory(): string {
     if (existsSync(`${candidate}promptless-terms.nu`)) return candidate
   }
   throw new Error('the promptless-terms nushell module is missing from the package')
+}
+
+/**
+ * Whether nushell's stderr so far could still be the start of an error report, which begins with
+ * `Error:`, in color under FORCE_COLOR. The launcher holds stderr while it could, so that an
+ * argument error becomes a bad_arguments line, and passes the rest through as nushell writes it.
+ */
+export function mayBeErrorReport(coloredStderr: string): boolean {
+  const stderr = coloredStderr.replace(/\x1b\[[0-9;]*m/g, '')
+  return stderr.startsWith('Error:') || 'Error:'.startsWith(stderr)
 }
 
 /** Why a nushell run failed to parse: the caller's arguments, or the package's own scripts. */

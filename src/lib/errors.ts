@@ -6,6 +6,16 @@
 export const ERROR_LINE_PREFIX = 'promptless-error:'
 
 /**
+ * A condition that changed how a command ran without stopping it is one
+ * `promptless-warning: {"code","message","next"}` line on stderr, where `next`
+ * is a command that writes nothing, or null when a person decides.
+ */
+export const WARNING_LINE_PREFIX = 'promptless-warning:'
+
+/** A command that reports how it ran ends stderr with one `promptless-summary: {...}` line. */
+export const SUMMARY_LINE_PREFIX = 'promptless-summary:'
+
+/**
  * Stable error codes. Scripts depend on these strings: add new codes, and
  * never rename or remove one.
  */
@@ -23,6 +33,17 @@ export const ERROR_CODES = [
   'internal_error',
   'nu_unavailable',
   'promptless_cli_missing',
+  'not_a_git_repo',
+  'unknown_base_ref',
+  'vale_unavailable',
+  'manni_unavailable',
+  'manni_failed',
+  'vale_failed',
+  'no_vale_config',
+  'terms_style_name_taken',
+  'terms_conflicts',
+  'styles_path_outside_repo',
+  'confirmation_required',
 ] as const
 
 export type ErrorCode = (typeof ERROR_CODES)[number]

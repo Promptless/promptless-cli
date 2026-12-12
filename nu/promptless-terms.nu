@@ -1,4 +1,5 @@
-# Read, propose, and revise terms in your organization's Promptless term base, from nushell.
+# Read, propose, and revise terms in your organization's Promptless term base, and check docs
+# against its approved entries, from nushell.
 #
 # `promptless-terms module-path` prints where this module is. Import it with `use` and that path,
 # for example in your config.nu:
@@ -7,67 +8,15 @@
 #   promptless-terms list --status proposed | where open_question != null
 #   open terms.csv | promptless-terms propose --dry-run | where outcome == skipped
 #   {sources: []} | promptless-terms revise api-key
+#   promptless-terms lint --base main | where severity == error
+#   promptless-terms vale-sync --dry-run | get conflicts
 #
 # Each command gets its credential from `promptless auth token`, so the `promptless` CLI must be on
 # PATH and signed in. A failure is an error whose message starts with its code, such as
 # `auth_failed: ...`, the same code the `promptless-error:` line of the CLI names.
 
-# The credential `promptless auth token` prints: token, api_base_url, org_id, expires_at.
-def credential []: nothing -> record {
-    if (which promptless | is-empty) {
-        error make {msg: "promptless_cli_missing: promptless-terms needs the promptless CLI on PATH. Install it with `npm install -g @promptless/cli`, then run `promptless login`."}
-    }
-    let result = (^promptless auth token | complete)
-    if $result.exit_code != 0 {
-        let line = ($result.stderr | lines | where {|line| $line starts-with "promptless-error: " } | first)
-        if $line == null {
-            error make {msg: $"auth_failed: promptless auth token failed: ($result.stderr | str trim)"}
-        }
-        let failure = ($line | str substring 18.. | from json)
-        error make {msg: $"($failure.code): ($failure.message)"}
-    }
-    $result.stdout | from json
-}
-
-# The error a response answers with, as `code: message`.
-def failure [response: record]: nothing -> string {
-    let body = $response.body
-    let code = if $response.status == 401 { "auth_failed" } else if ($body | describe | str starts-with "record") and ($body.error? != null) { $body.error } else { "api_error" }
-    let message = if ($body | describe | str starts-with "record") and ($body.message? != null) { $body.message } else { $"Promptless answered ($response.status)." }
-    $"($code): ($message)"
-}
-
-# Call the Promptless API with the credential `auth` and return the parsed body, or raise the error it answers with.
-def call [
-    auth: record
-    method: string
-    path: string
-    body?: any
-    --content-type: string = "application/json"
-]: nothing -> any {
-    let url = $"($auth.api_base_url)/v1($path)"
-    let headers = {Authorization: $"Bearer ($auth.token)"}
-    let response = try {
-        match $method {
-            "GET" => (http get --full --allow-errors --headers $headers $url)
-            "POST" => (http post --full --allow-errors --headers $headers --content-type $content_type $url ($body | default ""))
-            "PATCH" => (http patch --full --allow-errors --headers $headers --content-type $content_type $url ($body | default ""))
-        }
-    } catch {|error|
-        error make {msg: $"network_error: Promptless could not be reached at ($auth.api_base_url): ($error.msg)"}
-    }
-    if $response.status >= 300 {
-        error make {msg: (failure $response)}
-    }
-    $response.body
-}
-
-# The query string of the given parameters, leaving out each one that is null or false.
-def query [params: record]: nothing -> string {
-    let kept = ($params | transpose key value | where {|param| $param.value != null and $param.value != false })
-    if ($kept | is-empty) { return "" }
-    $"?($kept | transpose --header-row --as-record | url build-query)"
-}
+use api.nu [credential call query]
+use check.nu
 
 # Every entry of the term base that passes the filters, ordered by label.
 export def list [
@@ -164,4 +113,41 @@ def detect [text: string]: nothing -> string {
     } else {
         "csv"
     }
+}
+
+# Check files against the term base's approved entries, as Promptless's agents do: manni renders
+# them into a Vale style named Terms, and Vale applies it. In a repository whose Vale config has
+# the Terms style `vale-sync` writes, Vale runs with that config and lint keeps the Terms alerts;
+# otherwise Vale applies the Terms style alone. Returns one row per alert: file, line, column,
+# severity, check, message, and match. Notes on what was checked and what to do next go to
+# stderr. Vale and manni come from PROMPTLESS_VALE and PROMPTLESS_MANNI, else from PATH; the
+# promptless-terms command sets both, downloading each on first use.
+export def lint [
+    ...paths: string                       # Files to check whole, instead of --base
+    --base: oneof<string, nothing>         # Check the files changed since the merge base of this ref and HEAD, and the uncommitted ones
+    --all-lines                            # With --base, keep alerts on every line of those files, not only on changed lines
+    --collection: oneof<string, nothing>   # The doc collection the repository is, such as acme/docs, or "" for none. Defaults to the one origin names.
+]: nothing -> table {
+    let run = (check lint-run $paths $base $all_lines $collection)
+    for line in $run.report { check note lint $line }
+    for warning in $run.warnings { check note lint $warning.message }
+    $run.alerts
+}
+
+# Write the term base's approved entries into the repository's Vale setup as the style Terms, and
+# add Terms to each section of the Vale config that names styles. Returns the plan: config,
+# styles_path, collection, entries, current, would_write, would_remove, config_changes,
+# tracked_by_git, conflicts, proposable, not_compared, warnings, blocked, and applied. Writes
+# unless --dry-run or --check, and fails with terms_conflicts when a rule of yours contradicts an
+# entry, unless --allow-conflicts. Returns nothing when no approved entry applies.
+export def vale-sync [
+    --dry-run                               # Return the plan and write nothing
+    --check                                 # Return the plan and write nothing; `current` says whether the Terms style and config match the term base
+    --allow-conflicts                       # Write even when one of your rules contradicts an entry
+    --config: oneof<string, nothing>        # The Vale config to use. Defaults to the one Vale finds from here.
+    --styles-path: oneof<string, nothing>   # The StylesPath to add, relative to the config, when the config names none. Defaults to .vale/styles.
+    --collection: oneof<string, nothing>    # The doc collection the repository is, such as acme/docs, or "" for none. Defaults to the one origin names.
+]: nothing -> oneof<record, nothing> {
+    (check vale-sync --dry-run=$dry_run --check=$check --allow-conflicts=$allow_conflicts
+        --config $config --styles-path $styles_path --collection $collection)
 }

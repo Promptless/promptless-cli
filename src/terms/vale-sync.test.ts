@@ -1,0 +1,405 @@
+// promptless-terms vale-sync end to end: the launcher runs the nushell CLI in temporary Git
+// repositories with their own Vale configs, against a local fake of the Promptless API that
+// serves a TBX term base. Vale and manni are real. See test-support.ts.
+
+import assert from 'node:assert/strict'
+import { existsSync, mkdtempSync, readFileSync, readdirSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { after, before, describe, it } from 'node:test'
+
+import { FakePromptless, entry, errorCode, git, repository, tbx, warnings, write } from './test-support'
+
+/** allowlist (also safelist) avoids whitelist, sign in avoids login, GitHub, and single sign-on with its acronym SSO. */
+const TERM_BASE = tbx(
+  entry('allowlist', 'allowlist', ['whitelist'], { admitted: ['safelist'] }),
+  entry('sign-in', 'sign in', ['login']),
+  entry('github', 'GitHub', []),
+  entry('sso', 'single sign-on', [], { admitted: ['SSO'] }),
+)
+
+const CONFIG = 'StylesPath = styles\nVocab = Acme\n\n[*.md]\nBasedOnStyles = Vale, Acme\n\n[CHANGELOG.md]\nBasedOnStyles =\n'
+
+/**
+ * A rule for each case of the conflict table: a pair that contradicts an entry, one that
+ * duplicates one, one whose suggestion an entry avoids, one that only differs in case from an
+ * entry, a pair no entry names, a pattern, and an existence rule that flags an approved term.
+ */
+const RULES = {
+  'styles/Acme/Words.yml': [
+    'extends: substitution',
+    'message: "Use %s instead of %s."',
+    'level: error',
+    'swap:',
+    '  allowlist: whitelist',
+    '  login: sign in',
+    '  blocklist: denylist',
+    '  github: Github',
+    '  dropdown: drop-down list',
+    "  '(?:foo|bar)': baz",
+    '',
+  ].join('\n'),
+  'styles/Acme/Banned.yml': ['extends: existence', 'message: "Don\'t use %s."', 'level: error', 'tokens:', '  - safelist', ''].join('\n'),
+  'styles/config/vocabularies/Acme/accept.txt': 'Github\nwhitelist\nAcme\n',
+  'styles/config/vocabularies/Acme/reject.txt': 'allowlist\n',
+}
+
+/** Rules and a vocabulary with nothing that overlaps the term base but a duplicate pair. */
+const NO_CONFLICTS = {
+  'styles/Acme/Words.yml': 'extends: substitution\nmessage: "Use %s."\nswap:\n  login: sign in\n',
+  'styles/config/vocabularies/Acme/accept.txt': 'Acme\n',
+}
+
+interface Plan {
+  current: boolean
+  rules_current: boolean
+  would_write: string[]
+  would_remove: string[]
+  config_changes: unknown[]
+  tracked_by_git: boolean
+  conflicts: { code: string; blocks: boolean; file: string; line: number; message: string }[]
+  warnings: { code: string }[]
+  blocked: boolean
+  applied?: boolean
+}
+
+/** The paths Git reports as changed or untracked, which is what a command wrote. */
+function changed(repo: string): string[] {
+  return git(repo, 'status', '--porcelain', '--untracked-files=all')
+    .split('\n')
+    .filter((line) => line.length > 0)
+    .map((line) => line.slice(3))
+}
+
+describe('promptless-terms vale-sync', () => {
+  const api = new FakePromptless(TERM_BASE)
+  const sync = (argv: string[], cwd: string, env: NodeJS.ProcessEnv = {}) => api.run(['vale-sync', ...argv], cwd, env)
+  const plan = async (repo: string, ...argv: string[]): Promise<Plan> => {
+    const result = await sync(['--dry-run', '--format', 'json', ...argv], repo)
+    assert.equal(result.code, 0, result.stderr)
+    return JSON.parse(result.stdout) as Plan
+  }
+
+  before(() => api.start())
+  after(() => api.stop())
+
+  it('plans the files, the config change, and every overlap with your rules as one JSON object, and writes nothing', async () => {
+    const repo = repository({ '.vale.ini': CONFIG, ...RULES })
+    const result = await sync(['--dry-run', '--format', 'json'], repo)
+
+    assert.equal(result.code, 0, result.stderr)
+    const found = JSON.parse(result.stdout)
+    assert.deepEqual(
+      { ...found, conflicts: found.conflicts.map((conflict: Plan['conflicts'][number]) => ({ ...conflict, message: typeof conflict.message })) },
+      {
+        config: '.vale.ini',
+        styles_path: 'styles',
+        collection: 'acme/docs',
+        entries: 4,
+        current: false,
+        rules_current: false,
+        would_write: [
+          'styles/Terms/Casing.yml',
+          'styles/Terms/Deprecated.yml',
+          'styles/Terms/Lowercase.yml',
+          'styles/Terms/SSO.yml',
+          'styles/Terms/.promptless-terms.json',
+        ],
+        would_remove: [],
+        config_changes: [{ section: '*.md', key: 'BasedOnStyles', from: 'Vale, Acme', to: 'Vale, Acme, Terms', line: 5 }],
+        tracked_by_git: true,
+        conflicts: [
+          {
+            code: 'contradicting_rule',
+            blocks: true,
+            rule: 'Acme.Banned',
+            file: 'styles/Acme/Banned.yml',
+            line: 5,
+            theirs: { avoid: 'safelist', use: null },
+            term_base: { term_id: 'allowlist', use: 'allowlist', avoid: null },
+            message: 'string',
+          },
+          {
+            code: 'contradicting_rule',
+            blocks: true,
+            rule: 'Acme.Words',
+            file: 'styles/Acme/Words.yml',
+            line: 5,
+            theirs: { avoid: 'allowlist', use: 'whitelist' },
+            term_base: { term_id: 'allowlist', use: 'allowlist', avoid: null },
+            message: 'string',
+          },
+          {
+            code: 'duplicate_rule',
+            blocks: false,
+            rule: 'Acme.Words',
+            file: 'styles/Acme/Words.yml',
+            line: 6,
+            theirs: { avoid: 'login', use: 'sign in' },
+            term_base: { term_id: 'sign-in', use: 'sign in', avoid: 'login' },
+            message: 'string',
+          },
+          {
+            code: 'contradicting_rule',
+            blocks: true,
+            rule: 'Acme.Words',
+            file: 'styles/Acme/Words.yml',
+            line: 8,
+            theirs: { avoid: 'github', use: 'Github' },
+            term_base: { term_id: 'github', use: 'GitHub', avoid: null },
+            message: 'string',
+          },
+          {
+            code: 'vocab_casing_differs',
+            blocks: false,
+            rule: null,
+            file: 'styles/config/vocabularies/Acme/accept.txt',
+            line: 1,
+            term: 'Github',
+            term_base: { term_id: 'github', use: 'GitHub', avoid: null },
+            message: 'string',
+          },
+          {
+            code: 'vocab_accepts_avoided_term',
+            blocks: false,
+            rule: null,
+            file: 'styles/config/vocabularies/Acme/accept.txt',
+            line: 2,
+            term: 'whitelist',
+            term_base: { term_id: 'allowlist', use: 'allowlist', avoid: 'whitelist' },
+            message: 'string',
+          },
+          {
+            code: 'contradicting_rule',
+            blocks: true,
+            rule: 'Vale.Avoid',
+            file: 'styles/config/vocabularies/Acme/reject.txt',
+            line: 1,
+            term: 'allowlist',
+            term_base: { term_id: 'allowlist', use: 'allowlist', avoid: null },
+            message: 'string',
+          },
+        ],
+        // blocklist → denylist and dropdown → drop-down list name no entry.
+        proposable: { pairs: 2 },
+        not_compared: { rules: 1, files: ['styles/Acme/Words.yml'] },
+        warnings: [
+          { code: 'section_opted_out', message: found.warnings[0].message, next: null },
+          { code: 'terms_style_tracked', message: found.warnings[1].message, next: null },
+        ],
+        blocked: true,
+      },
+    )
+    assert.deepEqual(changed(repo), [])
+  })
+
+  it('refuses to write with --yes while a rule contradicts an entry, and writes with --allow-conflicts', async () => {
+    const repo = repository({ '.vale.ini': CONFIG, ...RULES })
+    const refused = await sync(['--yes'], repo)
+    const refusedChanges = changed(repo)
+    const allowed = await sync(['--yes', '--allow-conflicts'], repo)
+
+    assert.deepEqual([refused.code, errorCode(refused.stderr), refusedChanges], [1, 'terms_conflicts', []])
+    assert.match(JSON.parse(refused.stderr.split('promptless-error: ')[1]).message, /Acme\.Banned.*Acme\.Words.*Vale\.Avoid/s)
+    assert.equal(allowed.code, 0, allowed.stderr)
+    assert.equal(allowed.stdout, '')
+    assert.deepEqual(changed(repo).sort(), [
+      '.vale.ini',
+      'styles/Terms/.promptless-terms.json',
+      'styles/Terms/Casing.yml',
+      'styles/Terms/Deprecated.yml',
+      'styles/Terms/Lowercase.yml',
+      'styles/Terms/SSO.yml',
+    ])
+    assert.equal(readFileSync(join(repo, '.vale.ini'), 'utf8'), CONFIG.replace('BasedOnStyles = Vale, Acme\n', 'BasedOnStyles = Vale, Acme, Terms\n'))
+    assert.deepEqual(
+      warnings(allowed.stderr).map((warning) => warning.code),
+      [
+        'contradicting_rule',
+        'contradicting_rule',
+        'duplicate_rule',
+        'contradicting_rule',
+        'vocab_casing_differs',
+        'vocab_accepts_avoided_term',
+        'contradicting_rule',
+        'section_opted_out',
+        'terms_style_tracked',
+      ],
+    )
+  })
+
+  it('marks the style as its own, so --check and a second sync see it as current until the term base changes', async () => {
+    const repo = repository({ '.vale.ini': CONFIG, ...NO_CONFLICTS })
+    const written = await sync(['--yes'], repo)
+    const marker = JSON.parse(readFileSync(join(repo, 'styles/Terms/.promptless-terms.json'), 'utf8'))
+    git(repo, 'add', '.')
+    git(repo, 'commit', '--quiet', '-m', 'Sync')
+    const check = await sync(['--check'], repo)
+    const again = await sync(['--yes', '--format', 'json'], repo)
+    api.termBase = tbx(entry('allowlist', 'allowlist', ['whitelist']), entry('sign-in', 'sign in', ['log in']))
+    const stale = await sync(['--check'], repo)
+    const stalePlan = await plan(repo)
+    const updated = await sync(['--yes'], repo)
+    const current = await sync(['--check'], repo)
+    api.termBase = TERM_BASE
+
+    assert.equal(written.code, 0, written.stderr)
+    assert.deepEqual(Object.keys(marker), ['generated_by', 'manni', 'collection', 'entries', 'rules_sha256', 'synced_at'])
+    assert.deepEqual([marker.generated_by, marker.collection, marker.entries], ['promptless-terms vale-sync', 'acme/docs', 4])
+    assert.deepEqual([check.code, again.code, JSON.parse(again.stdout).current, JSON.parse(again.stdout).applied], [0, 0, true, false])
+    assert.equal(stale.code, 3, stale.stderr)
+    assert.deepEqual([stalePlan.current, stalePlan.rules_current, stalePlan.would_remove], [false, false, ['styles/Terms/Casing.yml', 'styles/Terms/SSO.yml']])
+    assert.equal(updated.code, 0, updated.stderr)
+    assert.deepEqual(readdirSync(join(repo, 'styles/Terms')).sort(), ['.promptless-terms.json', 'Deprecated.yml', 'Lowercase.yml'])
+    assert.equal(current.code, 0, current.stderr)
+  })
+
+  it('--check exits 3 when a section that names styles lacks Terms, and needs a credential', async () => {
+    const repo = repository({ '.vale.ini': CONFIG, ...NO_CONFLICTS })
+    await sync(['--yes'], repo)
+    write(repo, '.vale.ini', `${CONFIG}\n[docs/*.md]\nBasedOnStyles = Acme\n`)
+    const check = await sync(['--check'], repo)
+    const signedOut = await sync(['--check'], repo, { FAKE_SIGNED_OUT: '1' })
+
+    assert.equal(check.code, 3, check.stderr)
+    assert.deepEqual([signedOut.code, errorCode(signedOut.stderr)], [1, 'not_logged_in'])
+  })
+
+  it('reports and overwrites a generated file someone edited', async () => {
+    const repo = repository({ '.vale.ini': CONFIG, ...NO_CONFLICTS })
+    await sync(['--yes'], repo)
+    const generated = readFileSync(join(repo, 'styles/Terms/Deprecated.yml'), 'utf8')
+    write(repo, 'styles/Terms/Deprecated.yml', `${generated}  extra: words\n`)
+    const edited = await plan(repo)
+    const overwritten = await sync(['--yes'], repo)
+
+    assert.deepEqual([edited.current, edited.warnings.map((warning) => warning.code)], [false, ['section_opted_out', 'terms_style_edited', 'terms_style_tracked']])
+    assert.equal(overwritten.code, 0, overwritten.stderr)
+    assert.equal(readFileSync(join(repo, 'styles/Terms/Deprecated.yml'), 'utf8'), generated)
+  })
+
+  it('refuses a style or package of your own named Terms, and writes nothing', async () => {
+    const own = repository({ '.vale.ini': CONFIG, 'styles/Terms/Jargon.yml': 'extends: existence\nmessage: x\ntokens: [synergy]\n' })
+    const packaged = repository({ '.vale.ini': `Packages = Google, https://example.com/Terms.zip\n${CONFIG}` })
+    const results = await Promise.all([sync(['--yes'], own), sync(['--dry-run'], packaged)])
+
+    assert.deepEqual(
+      results.map((result) => [result.code, errorCode(result.stderr)]),
+      [
+        [1, 'terms_style_name_taken'],
+        [1, 'terms_style_name_taken'],
+      ],
+    )
+    assert.match(JSON.parse(results[0].stderr.split('promptless-error: ')[1]).message, /styles\/Terms/)
+    assert.deepEqual([changed(own), changed(packaged)], [[], []])
+  })
+
+  it('adds a StylesPath to a config without one, and writes into the --styles-path you name', async () => {
+    const config = '[*.md]\nBasedOnStyles = Vale\n'
+    const defaulted = repository({ '.vale.ini': config })
+    const named = repository({ 'docs/.vale.ini': config, 'docs/guide.md': '# Guide\n' })
+    const defaultedRun = await sync(['--yes'], defaulted)
+    const namedRun = await sync(['--yes', '--styles-path', 'vale'], join(named, 'docs'))
+
+    assert.equal(defaultedRun.code, 0, defaultedRun.stderr)
+    assert.equal(readFileSync(join(defaulted, '.vale.ini'), 'utf8'), 'StylesPath = .vale/styles\n\n[*.md]\nBasedOnStyles = Vale, Terms\n')
+    assert.ok(existsSync(join(defaulted, '.vale/styles/Terms/Casing.yml')))
+    assert.equal(namedRun.code, 0, namedRun.stderr)
+    assert.ok(existsSync(join(named, 'docs/vale/Terms/Casing.yml')))
+  })
+
+  it('adds Terms to every section that names styles, and leaves sections that opt files out', async () => {
+    const repo = repository({ '.vale.ini': '[*]\nBasedOnStyles = Vale\n\n[docs/api/*.md]\nBasedOnStyles = Vale, Terms\n\n[*.txt]\nBasedOnStyles = \n' })
+    const found = await plan(repo, '--styles-path', 'styles')
+
+    assert.deepEqual(found.config_changes, [
+      { section: null, key: 'StylesPath', from: null, to: 'styles', line: null },
+      { section: '*', key: 'BasedOnStyles', from: 'Vale', to: 'Vale, Terms', line: 2 },
+    ])
+    assert.deepEqual(
+      found.warnings.map((warning) => warning.code),
+      ['section_opted_out', 'terms_style_tracked'],
+    )
+  })
+
+  it('says when Git ignores the styles, and leaves .gitignore alone', async () => {
+    const repo = repository({ '.vale.ini': CONFIG, '.gitignore': 'styles/*\n!styles/Acme/\n', ...NO_CONFLICTS })
+    const found = await plan(repo)
+    const written = await sync(['--yes'], repo)
+
+    assert.deepEqual([found.tracked_by_git, found.warnings.map((warning) => warning.code)], [false, ['section_opted_out', 'terms_style_gitignored']])
+    assert.equal(written.code, 0, written.stderr)
+    assert.ok(existsSync(join(repo, 'styles/Terms/Casing.yml')))
+    assert.deepEqual(changed(repo), ['.vale.ini'])
+    assert.equal(readFileSync(join(repo, '.gitignore'), 'utf8'), 'styles/*\n!styles/Acme/\n')
+  })
+
+  it('acts on the config Vale finds from the working directory, or --config, and names the others', async () => {
+    const sdk = Object.fromEntries(Object.entries(NO_CONFLICTS).map(([path, content]) => [`sdk/${path}`, content]))
+    const repo = repository({ '.vale.ini': CONFIG, ...NO_CONFLICTS, 'sdk/.vale.ini': CONFIG, ...sdk })
+    const fromTop = await plan(repo)
+    const fromSdk = await plan(join(repo, 'sdk'))
+    const named = await plan(repo, '--config', 'sdk/.vale.ini')
+
+    const others = (found: Plan) => (found.warnings as { code: string; next: string | null }[]).find((warning) => warning.code === 'several_vale_configs')
+    assert.deepEqual(
+      [fromTop, fromSdk, named].map((found) => [(found as unknown as { config: string }).config, others(found)?.next]),
+      [
+        ['.vale.ini', 'promptless-terms vale-sync --config sdk/.vale.ini --dry-run'],
+        ['sdk/.vale.ini', 'promptless-terms vale-sync --config .vale.ini --dry-run'],
+        ['sdk/.vale.ini', 'promptless-terms vale-sync --config .vale.ini --dry-run'],
+      ],
+    )
+  })
+
+  it('asks on a terminal before it writes', async () => {
+    const declined = repository({ '.vale.ini': CONFIG, ...NO_CONFLICTS })
+    const accepted = repository({ '.vale.ini': CONFIG, ...NO_CONFLICTS })
+    const no = await api.runInTerminal(['vale-sync'], declined, [['[y/N]', 'n']])
+    const yes = await api.runInTerminal(['vale-sync'], accepted, [['[y/N]', 'y']])
+
+    assert.equal(no.code, 0, no.stdout)
+    assert.match(no.stdout, /\+ {2}BasedOnStyles = Vale, Acme, Terms/)
+    assert.deepEqual(changed(declined), [])
+    assert.equal(yes.code, 0, yes.stdout)
+    assert.ok(existsSync(join(accepted, 'styles/Terms/.promptless-terms.json')))
+  })
+
+  it('reports each failure as its error line and exit code', async () => {
+    const repo = repository({ '.vale.ini': CONFIG, ...NO_CONFLICTS })
+    const unsynced = repository({ '.vale.ini': CONFIG })
+    const bare = repository({ 'docs/guide.md': '# Guide\n' })
+    const outside = repository({ '.vale.ini': 'StylesPath = ../shared-styles\n\n[*.md]\nBasedOnStyles = Vale\n' })
+    const notRepo = mkdtempSync(join(tmpdir(), 'not-a-repo-'))
+    const results = await Promise.all([
+      sync([], repo),
+      sync(['--dry-run'], bare),
+      sync(['--dry-run'], outside),
+      sync(['--dry-run'], notRepo),
+      sync(['--dry-run', '--yes'], repo),
+      sync(['--dry-run', '--format', 'csv'], repo),
+      sync(['--dry-run', '--styles-path', 'elsewhere'], repo),
+      sync(['--dry-run', '--config', 'missing.ini'], repo),
+      sync(['--dry-run'], repo, { FAKE_SIGNED_OUT: '1' }),
+      sync(['--dry-run'], unsynced),
+    ])
+
+    assert.deepEqual(
+      results.map((result) => [result.code, errorCode(result.stderr)]),
+      [
+        [1, 'confirmation_required'],
+        [1, 'no_vale_config'],
+        [1, 'styles_path_outside_repo'],
+        [1, 'not_a_git_repo'],
+        [2, 'bad_arguments'],
+        [2, 'bad_arguments'],
+        [2, 'bad_arguments'],
+        [2, 'bad_arguments'],
+        [1, 'not_logged_in'],
+        [1, 'vale_failed'],
+      ],
+    )
+    assert.deepEqual(readdirSync(repo).sort(), ['.git', '.vale.ini', 'styles'])
+    assert.deepEqual(changed(repo), [])
+  })
+})
