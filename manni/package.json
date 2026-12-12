@@ -1,0 +1,9 @@
+{
+  "name": "promptless-terms-manni",
+  "private": true,
+  "description": "The manni release promptless-terms lint renders the term base with. src/lib/manni.ts installs it from this file and its lockfile on first use.",
+  "license": "MPL-2.0",
+  "dependencies": {
+    "@hawkeyexl/manni": "4.34.0"
+  }
+}
