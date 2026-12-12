@@ -16,13 +16,13 @@ const FAILURES = `exit codes:
       or the error code the Promptless API answered with, such as term_not_found
   2   usage error`
 
-export const TERMS_HELP = `promptless-terms — read and propose terms in your Promptless term base
+export const TERMS_HELP = `promptless-terms — read and propose terms in your Promptless term base, and check your docs against it
 
 Your organization's term base lists the terms your docs use, the terms to avoid, and who decides
-each one. Promptless's agents apply its approved entries. promptless-terms reads it and proposes
-entries, for you, your scripts, and your coding agents. People review proposed entries and
-approve them on the Promptless dashboard. promptless-terms never approves, deletes, or changes
-an approved entry.
+each one. Promptless's agents apply its approved entries. promptless-terms reads it, proposes
+entries, and checks your changes against the approved ones, for you, your scripts, and your
+coding agents. People review proposed entries and approve them on the Promptless dashboard.
+promptless-terms never approves, deletes, or changes an approved entry.
 
 promptless-terms gets its credential from \`promptless auth token\`, so sign in once with
 \`promptless login\`, or set PROMPTLESS_CLI_API_SECRET in CI. It runs on nushell: it uses \`nu\` on
@@ -38,6 +38,7 @@ subcommands:
   history       Show who changed an entry, when, and how
   propose       Propose entries from JSON, CSV, or TSV on stdin
   undo          Reverse a proposal write
+  lint          Check your branch's changes against the approved entries
   module-path   Print the path of the nushell module, to \`use\` in nushell
 
 run \`promptless-terms <subcommand> --help\` for subcommand-specific options.
@@ -49,6 +50,7 @@ in nushell:
     use /path/to/promptless-terms.nu
     promptless-terms list --status proposed | where open_question != null
     open terms.csv | promptless-terms propose --dry-run | where outcome == skipped
+    promptless-terms lint --base main | where severity == error
 `
 
 export const LIST_HELP = `promptless-terms list — list the entries of your term base that pass your filters
@@ -184,6 +186,83 @@ ${OUTPUT}
 ${FAILURES}
 `
 
+export const LINT_HELP = `promptless-terms lint — check your changes against your term base
+
+Checks the files your branch changes against your term base's approved entries, the way
+Promptless's agents check the docs they write. It reports each place a change uses a term to
+avoid, a banned term, a term cased differently from its entry, or an acronym not spelled out
+on first use.
+
+manni renders the approved entries into a Vale style named Terms, and Vale applies that style
+alone, in a temporary directory. lint writes nothing into your repository, and it neither reads
+nor changes your own .vale.ini.
+
+usage:
+  promptless-terms lint --base <ref> [options]
+  promptless-terms lint <file>... [options]
+
+arguments:
+  <file>...   Files to check whole, instead of --base. Pass files, not directories.
+
+options:
+  --base <ref>          Check the files that changed since the merge base of <ref> and HEAD:
+                        committed, staged, unstaged, and untracked. Reports only the alerts on
+                        lines the changes add or alter.
+  --all-lines           With --base, report the alerts on every line of those files
+  --collection <repo>   The doc collection the repository is, as promptless.yaml names it, such
+                        as acme/docs. Entries limited to other collections are left out. Defaults
+                        to the repository path of the origin remote, such as acme/docs for
+                        git@github.com:acme/docs.git, which is how Promptless names a collection.
+                        Without an origin remote, and with --collection "", every entry applies.
+  --format table|json|csv|tsv|github   Output format
+  -h, --help            Show this help
+
+files:
+  lint checks .md, .mdx, .markdown, .mdown, .markdn, .rst, .adoc, .asciidoc, .org, .html, and
+  .htm files. Vale reads .rst files with rst2html, from docutils, and .adoc and .asciidoc files
+  with asciidoctor. When that program isn't on PATH, lint skips the file and says so on stderr.
+
+output:
+  One row per alert: file, line, column, severity, check, message, and match. severity is
+  error, warning, or suggestion: casing and banned terms are errors, and terms to avoid and
+  acronyms are warnings. check names the Terms rule, such as Terms.Deprecated. match is the
+  text it matched. With --base, file is relative to the top of the repository.
+  A table on a terminal, and one JSON object per line otherwise. --format table|json|csv|tsv
+  chooses, and --format github prints GitHub Actions workflow commands, which annotate the
+  lines in a pull request. Notes on stderr say what lint checked and skipped.
+
+Vale and manni:
+  lint uses \`vale\` on PATH when it is version 3.23.0 or later, and otherwise downloads Vale
+  3.23.0 on first use into ~/.cache/promptless/vale and checks its SHA-256. It uses \`manni\` on
+  PATH when it is version 4.34.0 or later, and otherwise installs manni 4.34.0 with npm on first
+  use into ~/.cache/promptless/manni, from a lockfile that pins every package's hash.
+  PROMPTLESS_VALE and PROMPTLESS_MANNI name other binaries.
+
+examples:
+  promptless-terms lint --base main
+  promptless-terms lint docs/install.md docs/upgrade.md --format json
+  promptless-terms lint --base origin/main --format github   # in GitHub Actions, after
+                                                             # actions/checkout with fetch-depth: 0
+
+exit codes:
+  0   no error-level alerts. An empty term base has nothing to check, and exits 0 with a note.
+  1   failed: a \`promptless-error:\` JSON line on stderr gives the reason in "code", such as
+        not_logged_in       run \`promptless login\`, or set PROMPTLESS_CLI_API_SECRET
+        auth_failed         Promptless doesn't accept your API key: run \`promptless login\` again
+        network_error       Promptless can't be reached
+        not_a_git_repo      --base needs a Git repository: run lint inside one, or pass files
+        unknown_base_ref    Git has no commit named <ref>, or it shares no commit with HEAD, as
+                            in a shallow clone: fetch the base, and more history
+        vale_unavailable    no Vale to run: install Vale 3.23.0 or later, or set PROMPTLESS_VALE
+        manni_unavailable   no manni to run: run \`npm install -g @hawkeyexl/manni@4.34.0\`, or
+                            set PROMPTLESS_MANNI
+        manni_failed        manni could not render the term base into Vale rules
+        vale_failed         Vale stopped with an error
+        nu_unavailable      no nushell to run with: install nushell 0.115.0 or later, or set PROMPTLESS_NU
+  2   usage error
+  3   found at least one error-level alert
+`
+
 export const MODULE_PATH_HELP = `promptless-terms module-path — print the path of the promptless-terms nushell module
 
 Prints the absolute path of promptless-terms.nu. In nushell, import it with \`use\` and that path,
@@ -207,7 +286,8 @@ export const TERMS_SUBCOMMANDS = [
   { name: 'history', summary: 'Show who changed an entry, when, and how', help: HISTORY_HELP },
   { name: 'propose', summary: 'Propose entries from JSON, CSV, or TSV on stdin', help: PROPOSE_HELP },
   { name: 'undo', summary: 'Reverse a proposal write', help: UNDO_HELP },
+  { name: 'lint', summary: "Check your branch's changes against the approved entries", help: LINT_HELP },
   { name: 'module-path', summary: 'Print the path of the nushell module', help: MODULE_PATH_HELP },
 ] as const
 
-export const TERMS_SUMMARY = 'Read and propose terms in your Promptless term base'
+export const TERMS_SUMMARY = 'Read and propose terms in your Promptless term base, and check your docs against it'

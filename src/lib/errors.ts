@@ -23,6 +23,12 @@ export const ERROR_CODES = [
   'internal_error',
   'nu_unavailable',
   'promptless_cli_missing',
+  'not_a_git_repo',
+  'unknown_base_ref',
+  'vale_unavailable',
+  'manni_unavailable',
+  'manni_failed',
+  'vale_failed',
 ] as const
 
 export type ErrorCode = (typeof ERROR_CODES)[number]

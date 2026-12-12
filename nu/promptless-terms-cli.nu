@@ -1,9 +1,11 @@
 # The promptless-terms command line. The promptless-terms launcher runs this script with nushell,
 # after it answers --help itself. Each subcommand runs the module command of the same name and
 # prints the result: a table on a terminal, JSON lines otherwise, or the --format the caller names.
-# A failure prints one `promptless-error:` JSON line on stderr and exits 1.
+# A failure prints one `promptless-error:` JSON line on stderr and exits 1. lint exits 3 when it
+# finds an error-level alert.
 
 use promptless-terms.nu
+use lint.nu
 
 # Print `value` as `format`, or as a table on a terminal and JSON lines otherwise.
 def emit [value: any, format: oneof<string, nothing>]: nothing -> nothing {
@@ -88,4 +90,25 @@ def "main propose" [
 
 def "main undo" [write_id: string, --format: oneof<string, nothing>]: nothing -> nothing {
     attempt $format { promptless-terms undo $write_id }
+}
+
+def "main lint" [
+    ...paths: string
+    --base: oneof<string, nothing>
+    --all-lines
+    --collection: oneof<string, nothing>
+    --format: oneof<string, nothing>
+]: nothing -> nothing {
+    if $format != null and $format not-in ["table", "json", "csv", "tsv", "github"] {
+        fail $"bad_arguments: --format must be table, json, csv, tsv, or github, not ($format)."
+    }
+    let alerts = try {
+        promptless-terms lint ...$paths --base $base --all-lines=$all_lines --collection $collection
+    } catch {|error| fail $error.msg }
+    if $format == "github" {
+        $alerts | lint github-annotations | each {|line| print $line } | ignore
+    } else if ($alerts | is-not-empty) {
+        emit $alerts $format
+    }
+    exit (if ($alerts | any {|alert| $alert.severity == "error" }) { 3 } else { 0 })
 }

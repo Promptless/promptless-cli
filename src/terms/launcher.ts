@@ -9,7 +9,7 @@ import { TERMS_HELP, TERMS_SUBCOMMANDS } from './help'
 export type ParsedTermsArgs =
   | { kind: 'help'; text: string }
   | { kind: 'module-path' }
-  | { kind: 'run'; argv: string[]; readsStdin: boolean }
+  | { kind: 'run'; argv: string[]; readsStdin: boolean; lints: boolean }
   | { kind: 'usage_error'; message: string; help: string }
 
 /** Parse the arguments of promptless-terms. */
@@ -27,7 +27,7 @@ export function parseTermsArgs(argv: string[]): ParsedTermsArgs {
       ? { kind: 'module-path' }
       : { kind: 'usage_error', message: `unknown option ${argv[1]}`, help: known.help }
   }
-  return { kind: 'run', argv, readsStdin: subcommand === 'propose' }
+  return { kind: 'run', argv, readsStdin: subcommand === 'propose', lints: subcommand === 'lint' }
 }
 
 /** The package's nu/ directory: beside dist/ when installed, and at the repository root in development. */
