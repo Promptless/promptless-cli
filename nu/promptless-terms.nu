@@ -293,7 +293,12 @@ def choose-collection [given: oneof<string, nothing>, repo: oneof<string, nothin
 # The binary to run for `tool`: `named`, the value of the environment variable `variable`, else
 # the tool on PATH.
 def tool [tool: string, named: oneof<string, nothing>, variable: string, code: string]: nothing -> string {
-    if ($named | is-not-empty) { return $named }
+    if ($named | is-not-empty) {
+        if (which $named | is-empty) {
+            error make {msg: $"($code): ($variable) names ($named), which is not a program lint can run."}
+        }
+        return $named
+    }
     if (which $tool | is-empty) {
         error make {msg: $"($code): lint needs ($tool). Run it as the promptless-terms command, which downloads it, or put ($tool) on PATH, or set ($variable)."}
     }

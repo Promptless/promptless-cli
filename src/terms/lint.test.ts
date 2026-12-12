@@ -287,6 +287,7 @@ echo "{\\"token\\":\\"sk-pl-good\\",\\"api_base_url\\":\\"$FAKE_API\\",\\"org_id
       run(['docs'], repo),
       run(['--base', 'main', '--format', 'yaml'], repo),
       run(['--base', 'main', '--bogus'], repo),
+      run(['--base', 'main'], repo, { PROMPTLESS_VALE: '/nonexistent/vale' }),
     ])
 
     assert.deepEqual(
@@ -299,6 +300,7 @@ echo "{\\"token\\":\\"sk-pl-good\\",\\"api_base_url\\":\\"$FAKE_API\\",\\"org_id
         [2, 'bad_arguments'],
         [2, 'bad_arguments'],
         [2, 'bad_arguments'],
+        [1, 'vale_unavailable'],
       ],
     )
   })
