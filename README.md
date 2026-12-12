@@ -104,9 +104,9 @@ promptless auth token
 
 It checks the key with Promptless first. Without a credential it exits `1` with one `promptless-error:` JSON line on stderr, whose `code` is `not_logged_in`, `auth_failed`, `network_error`, or `api_error`.
 
-### Read and propose terms with promptless-terms
+### Read, propose, and check terms with promptless-terms
 
-`promptless-terms` reads your organization's term base and proposes entries for people to review on the Promptless dashboard. It never approves, deletes, or changes an approved entry. It gets its credential from `promptless auth token`, so sign in once with `promptless login`.
+`promptless-terms` reads your organization's term base, proposes entries for people to review on the Promptless dashboard, and checks your docs against its approved entries. It never approves, deletes, or changes an approved entry. It gets its credential from `promptless auth token`, so sign in once with `promptless login`.
 
 ```sh
 promptless-terms list --status proposed
@@ -114,6 +114,18 @@ promptless-terms list --label login            # the entry that holds "login" as
 cat terms.csv | promptless-terms propose --dry-run
 promptless-terms undo <write-id>               # reverse a proposal write
 ```
+
+`promptless-terms lint` checks the docs a branch changes against the approved entries, the way Promptless's agents check the docs they write. Run it in your docs repository on a pull request branch:
+
+```sh
+npm i -g @promptless/cli
+promptless login
+promptless-terms lint --base main
+```
+
+It reports each place the branch's added or changed lines use a term to avoid, a banned term, a term cased differently from its entry, or an acronym not spelled out on first use. `--all-lines` reports every line of the changed files, and `promptless-terms lint <file>...` checks the files you name. lint renders the approved entries into a Vale style with [manni](https://github.com/hawkeyexl/manni) and checks the files with [Vale](https://vale.sh), in a temporary directory: it writes nothing into your repository and doesn't use your own `.vale.ini`. It applies the entries for every collection and those limited to the collection the `origin` remote names, such as `acme/docs`; `--collection` names another. It exits `3` when it finds an error-level alert. In GitHub Actions, check out with `fetch-depth: 0` and pass `--format github` to annotate the pull request.
+
+lint uses `vale` on `PATH` when it is version 3.23.0 or later, and otherwise downloads Vale 3.23.0 on first use into `~/.cache/promptless/vale` and checks its SHA-256. It uses `manni` on `PATH` when it is version 4.34.0 or later, and otherwise installs manni 4.34.0 with npm on first use into `~/.cache/promptless/manni`, from a lockfile in this package that pins every dependency's hash. `PROMPTLESS_VALE` and `PROMPTLESS_MANNI` name other binaries.
 
 Each command prints a table on a terminal and one JSON object per line otherwise. `--format table|json|csv|tsv` chooses. A failure prints one `promptless-error:` JSON line on stderr and exits `1`, or `2` for a usage error.
 
@@ -123,6 +135,7 @@ Each command prints a table on a terminal and one JSON object per line otherwise
 use /path/to/promptless-terms.nu
 promptless-terms list --status proposed | where open_question != null
 open terms.csv | promptless-terms propose --dry-run | where outcome == skipped
+promptless-terms lint --base main | where severity == error
 ```
 
 ## Releasing
