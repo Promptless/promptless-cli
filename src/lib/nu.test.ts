@@ -4,20 +4,10 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, it } from 'node:test'
 
-import { NU_ASSETS, NU_VERSION, NuUnavailableError, isAtLeast, parseNuVersion, resolveNu } from './nu'
+import { NU_ASSETS, NU_VERSION, NuUnavailableError, resolveNu } from './nu'
 
 // An environment where `nu` is not on PATH.
 const NO_NU = { PATH: '/nonexistent' }
-
-describe('parseNuVersion and isAtLeast', () => {
-  it('reads `nu --version` and compares versions number by number', () => {
-    assert.deepEqual(parseNuVersion('0.115.0\n'), [0, 115, 0])
-    assert.equal(parseNuVersion('nushell'), null)
-    assert.equal(isAtLeast([0, 115, 0], [0, 115, 0]), true)
-    assert.equal(isAtLeast([0, 116, 2], [0, 115, 0]), true)
-    assert.equal(isAtLeast([0, 99, 9], [0, 115, 0]), false)
-  })
-})
 
 describe('resolveNu', () => {
   it('uses PROMPTLESS_NU first, then the cached release', async () => {

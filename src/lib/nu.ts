@@ -2,11 +2,11 @@
 // PATH when it is new enough, or the pinned release, downloaded once into the cache and checked
 // against the SHA-256 GitHub publishes for it.
 
-import { spawnSync } from 'node:child_process'
-import { createHash } from 'node:crypto'
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, renameSync, rmSync, writeFileSync } from 'node:fs'
-import { homedir } from 'node:os'
+import { existsSync } from 'node:fs'
 import { join } from 'node:path'
+
+import { cacheDirectory, fetchAsset, installRelease, versionAtLeast } from './pinned-binary'
+import type { Download } from './pinned-binary'
 
 /** The nushell release promptless-terms is written for, which the Promptless runtime image also pins. */
 export const NU_VERSION = '0.115.0'
@@ -39,20 +39,6 @@ export class NuUnavailableError extends Error {
   }
 }
 
-/** Parse `nu --version` output, such as `0.115.0`, into its numbers, or null when it isn't a version. */
-export function parseNuVersion(output: string): [number, number, number] | null {
-  const match = /^(\d+)\.(\d+)\.(\d+)/.exec(output.trim())
-  return match === null ? null : [Number(match[1]), Number(match[2]), Number(match[3])]
-}
-
-/** Whether `version` is `minimum` or later. */
-export function isAtLeast(version: [number, number, number], minimum: [number, number, number]): boolean {
-  for (let i = 0; i < 3; i++) {
-    if (version[i] !== minimum[i]) return version[i] > minimum[i]
-  }
-  return true
-}
-
 export interface ResolveNuOptions {
   env?: NodeJS.ProcessEnv
   /** The directory the downloaded release is kept in. Defaults to `$XDG_CACHE_HOME/promptless/nu`, or `~/.cache/promptless/nu`. */
@@ -60,27 +46,9 @@ export interface ResolveNuOptions {
   platform?: NodeJS.Platform
   arch?: string
   /** Fetches a release asset. Defaults to `fetch`. */
-  download?: (url: string) => Promise<Uint8Array>
+  download?: Download
   /** Hears that a download starts, so the caller can say why the first run waits. */
   onDownload?: (version: string) => void
-}
-
-function defaultCacheDir(env: NodeJS.ProcessEnv): string {
-  const xdg = env.XDG_CACHE_HOME
-  return join(xdg && xdg.length > 0 ? xdg : join(homedir(), '.cache'), 'promptless', 'nu')
-}
-
-async function fetchAsset(url: string): Promise<Uint8Array> {
-  const response = await fetch(url, { signal: AbortSignal.timeout(120_000) })
-  if (!response.ok) throw new Error(`GitHub answered ${response.status}`)
-  return new Uint8Array(await response.arrayBuffer())
-}
-
-function nuOnPath(env: NodeJS.ProcessEnv): boolean {
-  const result = spawnSync('nu', ['--version'], { env, encoding: 'utf8' })
-  if (result.status !== 0) return false
-  const version = parseNuVersion(result.stdout)
-  return version !== null && isAtLeast(version, parseNuVersion(NU_VERSION)!)
 }
 
 /**
@@ -93,9 +61,9 @@ export async function resolveNu(opts: ResolveNuOptions = {}): Promise<string> {
   const env = opts.env ?? process.env
   const override = env.PROMPTLESS_NU
   if (override && override.length > 0) return override
-  if (nuOnPath(env)) return 'nu'
+  if (versionAtLeast('nu', NU_VERSION, env)) return 'nu'
 
-  const cached = join(opts.cacheDir ?? defaultCacheDir(env), NU_VERSION, 'nu')
+  const cached = join(opts.cacheDir ?? cacheDirectory(env, 'nu'), NU_VERSION, 'nu')
   if (existsSync(cached)) return cached
 
   const platform = opts.platform ?? process.platform
@@ -107,37 +75,19 @@ export async function resolveNu(opts: ResolveNuOptions = {}): Promise<string> {
     )
   }
   opts.onDownload?.(NU_VERSION)
-  const url = `https://github.com/nushell/nushell/releases/download/${NU_VERSION}/${release.asset}`
-  let archive: Uint8Array
-  try {
-    archive = await (opts.download ?? fetchAsset)(url)
-  } catch (err) {
-    const reason = err instanceof Error ? err.message : String(err)
-    throw new NuUnavailableError(
-      `Could not download nushell ${NU_VERSION} from ${url}: ${reason}. Install nushell and put \`nu\` on PATH, or set PROMPTLESS_NU.`,
-    )
-  }
-  const digest = createHash('sha256').update(archive).digest('hex')
-  if (digest !== release.sha256) {
-    throw new NuUnavailableError(`The nushell ${NU_VERSION} download from ${url} did not match its SHA-256, so it was not used.`)
-  }
-
-  const cacheRoot = join(cached, '..', '..')
-  mkdirSync(cacheRoot, { recursive: true })
-  const work = mkdtempSync(join(cacheRoot, '.download-'))
-  try {
-    const tarball = join(work, release.asset)
-    writeFileSync(tarball, archive)
-    const extracted = spawnSync('tar', ['-xzf', tarball, '-C', work], { encoding: 'utf8' })
-    const binary = join(work, release.asset.replace(/\.tar\.gz$/, ''), 'nu')
-    if (extracted.status !== 0 || !existsSync(binary)) {
-      throw new NuUnavailableError(`Could not unpack the nushell ${NU_VERSION} download: ${extracted.stderr || 'no nu binary in it'}`)
-    }
-    chmodSync(binary, 0o755)
-    mkdirSync(join(cached, '..'), { recursive: true })
-    renameSync(binary, cached)
-  } finally {
-    rmSync(work, { recursive: true, force: true })
-  }
+  await installRelease(
+    {
+      tool: 'nushell',
+      version: NU_VERSION,
+      url: `https://github.com/nushell/nushell/releases/download/${NU_VERSION}/${release.asset}`,
+      asset: release.asset,
+      sha256: release.sha256,
+      member: join(release.asset.replace(/\.tar\.gz$/, ''), 'nu'),
+    },
+    cached,
+    opts.download ?? fetchAsset,
+    'Install nushell and put `nu` on PATH, or set PROMPTLESS_NU.',
+    (message) => new NuUnavailableError(message),
+  )
   return cached
 }
