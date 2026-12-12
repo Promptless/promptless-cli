@@ -104,15 +104,16 @@ promptless auth token
 
 It checks the key with Promptless first. Without a credential it exits `1` with one `promptless-error:` JSON line on stderr, whose `code` is `not_logged_in`, `auth_failed`, `network_error`, or `api_error`.
 
-### Read, propose, and check terms with promptless-terms
+### Read, propose, revise, and check terms with promptless-terms
 
-`promptless-terms` reads your organization's term base, proposes entries for people to review on the Promptless dashboard, and checks your docs against its approved entries. It never approves, deletes, or changes an approved entry. It gets its credential from `promptless auth token`, so sign in once with `promptless login`.
+`promptless-terms` reads your organization's term base, proposes entries for people to review on the Promptless dashboard, revises entries that are still proposed, and checks your docs against its approved entries. A proposal only adds to an entry. A revision sets the fields you name, so it is how you remove a label or a source. It never approves, deletes, or changes an approved entry. It gets its credential from `promptless auth token`, so sign in once with `promptless login`.
 
 ```sh
 promptless-terms list --status proposed
 promptless-terms list --label login            # the entry that holds "login" as any of its labels
 cat terms.csv | promptless-terms propose --dry-run
-promptless-terms undo <write-id>               # reverse a proposal write
+echo '{"sources": []}' | promptless-terms revise api-key   # set fields on a proposed entry
+promptless-terms undo <write-id>               # reverse a proposal write or a revision
 ```
 
 `promptless-terms lint` checks the docs a branch changes against the approved entries, the way Promptless's agents check the docs they write. Run it in your docs repository on a pull request branch:

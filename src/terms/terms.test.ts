@@ -90,6 +90,14 @@ describe('promptless-terms', () => {
         rows: [{ label: 'webhook', outcome: 'added', term_id: 'webhook', reason: null, warnings: ['a warning'] }],
       })
     }
+    if (req.method === 'PATCH' && path === '/v1/terms/sign-in') {
+      const fields = JSON.parse(body) as { sources?: unknown[] }
+      const changes = fields.sources === undefined ? {} : { sources: { from: [{ title: 'Old page' }], to: fields.sources } }
+      return reply(res, 200, { term: TERMS[1], changes, write_id: fields.sources === undefined ? null : 'write-2' })
+    }
+    if (req.method === 'PATCH' && path === '/v1/terms/api-key') {
+      return reply(res, 409, { error: 'term_approved', message: "'api-key' is approved." })
+    }
     if (req.method === 'POST' && path === '/v1/term-writes/write-1/undo') {
       return reply(res, 200, { entries: [{ term_id: 'webhook', outcome: 'undone', reason: null }] })
     }
@@ -193,6 +201,26 @@ echo "{\\"token\\":\\"$FAKE_TOKEN\\",\\"api_base_url\\":\\"$FAKE_API\\",\\"org_i
     assert.equal(new URL(tsvRequest.url, baseUrl).searchParams.get('dry_run'), 'true')
     assert.equal((lines(tsv.stdout)[0] as { write_id: string | null }).write_id, null)
     assert.deepEqual(lines(undone.stdout), [{ term_id: 'webhook', outcome: 'undone', reason: null }])
+  })
+
+  it('revises a proposed entry with the fields on stdin and reports what changed', async () => {
+    const revised = await run(['revise', 'sign-in'], { stdin: '{"sources": []}' })
+    const request = seen.at(-1)!
+    const same = await run(['revise', 'sign-in'], { stdin: '{"alt_labels": []}' })
+    const approved = await run(['revise', 'api-key'], { stdin: '{"alt_labels": []}' })
+    const before = seen.length
+    const noInput = await run(['revise', 'sign-in'])
+
+    assert.deepEqual(lines(revised.stdout), [
+      { term_id: 'sign-in', outcome: 'updated', changes: { sources: { from: [{ title: 'Old page' }], to: [] } }, write_id: 'write-2' },
+    ])
+    assert.equal(request.method, 'PATCH')
+    assert.equal(request.contentType?.split(';')[0], 'application/json')
+    assert.deepEqual(JSON.parse(request.body), { sources: [] })
+    assert.deepEqual(lines(same.stdout), [{ term_id: 'sign-in', outcome: 'unchanged', changes: {}, write_id: null }])
+    assert.deepEqual([approved.code, errorCode(approved.stderr)], [1, 'term_approved'])
+    assert.deepEqual([noInput.code, errorCode(noInput.stderr)], [2, 'bad_arguments'])
+    assert.equal(seen.length, before, 'no request reached the API')
   })
 
   it('reports each failure as its error line and exit code', async () => {

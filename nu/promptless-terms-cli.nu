@@ -88,6 +88,14 @@ def "main propose" [
     attempt $format { $input | promptless-terms propose --dry-run=$dry_run --input-format $input_format }
 }
 
+def "main revise" [term_id: string, --format: oneof<string, nothing>]: string -> nothing {
+    let input = $in
+    if ($input | str trim | is-empty) {
+        fail "bad_arguments: no fields on stdin. Pipe a JSON object of the fields to set to promptless-terms revise."
+    }
+    attempt $format { $input | promptless-terms revise $term_id }
+}
+
 def "main undo" [write_id: string, --format: oneof<string, nothing>]: nothing -> nothing {
     attempt $format { promptless-terms undo $write_id }
 }

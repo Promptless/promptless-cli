@@ -6,7 +6,7 @@ import { LIST_HELP, TERMS_HELP } from './help'
 import { nuDirectory, nushellParseFailure, parseTermsArgs } from './launcher'
 
 describe('parseTermsArgs', () => {
-  it('runs a known subcommand with its arguments, reading stdin only for propose and finding the lint tools only for lint', () => {
+  it('runs a known subcommand with its arguments, reading stdin only for propose and revise and finding the lint tools only for lint', () => {
     assert.deepEqual(parseTermsArgs(['list', '--status', 'proposed']), {
       kind: 'run',
       argv: ['list', '--status', 'proposed'],
@@ -24,6 +24,12 @@ describe('parseTermsArgs', () => {
       argv: ['lint', '--base', 'main'],
       readsStdin: false,
       lints: true,
+    })
+    assert.deepEqual(parseTermsArgs(['revise', 'api-key']), {
+      kind: 'run',
+      argv: ['revise', 'api-key'],
+      readsStdin: true,
+      lints: false,
     })
   })
 
