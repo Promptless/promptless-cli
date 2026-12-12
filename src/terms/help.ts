@@ -20,8 +20,8 @@ export const TERMS_HELP = `promptless-terms — read, propose, and revise terms 
 
 Your organization's term base lists the terms your docs use, the terms to avoid, and who decides
 each one. Promptless's agents apply its approved entries. promptless-terms reads it, proposes
-entries, revises proposed entries, and checks your changes against the approved ones, for you,
-your scripts, and your coding agents. People review proposed entries and approve them on the
+entries, revises proposed entries, checks your changes against the approved ones, and writes
+them into your Vale setup, for you, your scripts, and your coding agents. People review proposed entries and approve them on the
 Promptless dashboard. promptless-terms never approves, deletes, or changes an approved entry.
 
 promptless-terms gets its credential from \`promptless auth token\`, so sign in once with
@@ -40,9 +40,14 @@ subcommands:
   revise        Change one proposed entry from a JSON object on stdin
   undo          Reverse a proposal write or a revision
   lint          Check your branch's changes against the approved entries
+  vale-sync     Write the approved entries into your repository's Vale styles as the Terms style
   module-path   Print the path of the nushell module, to \`use\` in nushell
 
 run \`promptless-terms <subcommand> --help\` for subcommand-specific options.
+
+Start with \`promptless-terms lint --base main\` on a docs branch to see what the term base
+catches. To keep checking, \`promptless-terms vale-sync\` adds the term base to your Vale setup,
+so \`vale\` checks terms in your editor and in CI.
 
 in nushell:
   Import the module from the path \`promptless-terms module-path\` prints, and each subcommand
@@ -53,6 +58,7 @@ in nushell:
     open terms.csv | promptless-terms propose --dry-run | where outcome == skipped
     {sources: []} | promptless-terms revise api-key
     promptless-terms lint --base main | where severity == error
+    promptless-terms vale-sync --dry-run | get conflicts
 `
 
 export const LIST_HELP = `promptless-terms list — list the entries of your term base that pass your filters
@@ -232,14 +238,34 @@ ${FAILURES}
 
 export const LINT_HELP = `promptless-terms lint — check your changes against your term base
 
-Checks the files your branch changes against your term base's approved entries, the way
-Promptless's agents check the docs they write. It reports each place a change uses a term to
-avoid, a banned term, a term cased differently from its entry, or an acronym not spelled out
-on first use.
+Try your term base on your branch before you open a pull request. lint checks the files your
+branch changes against your term base's approved entries, the way Promptless's agents check the
+docs they write. It reports each place a change uses a term to avoid, a banned term, a term
+cased differently from its entry, or an acronym not spelled out on first use. It needs no setup:
+sign in once with \`promptless login\`, and run it in your docs repository.
 
-manni renders the approved entries into a Vale style named Terms, and Vale applies that style
-alone, in a temporary directory. lint writes nothing into your repository, and it neither reads
-nor changes your own .vale.ini.
+  promptless-terms lint --base main
+
+After the alerts, lint says what it checked, such as how many approved terms for which
+collection, and what to do next.
+
+manni renders the approved entries into a Vale style named Terms, and Vale checks your files
+with it. lint reads your repository's Vale setup, from the Vale config Vale finds from the
+working directory:
+  - No Vale config: Vale applies the Terms style alone, in a temporary directory. lint writes
+    nothing into your repository.
+  - A Vale config with the Terms style \`promptless-terms vale-sync\` writes: lint runs Vale
+    with your config and reports the alerts of the Terms style, so your formats, globs, ignored
+    files, and Terms levels, such as \`Terms.Deprecated = error\`, apply. When that Terms style
+    differs from the term base, lint checks with the current entries and says so.
+  - A Vale config without the Terms style: Vale applies the Terms style alone, without your
+    config, and lint suggests vale-sync. On a terminal, it offers to run vale-sync.
+  - A Vale config with your own style named Terms: Vale applies the Terms style alone, and lint
+    says why.
+
+To keep checking terms, make them part of your Vale setup with \`promptless-terms vale-sync\`.
+Then \`vale\` checks terms in your editor and in CI with the rest of your rules. In CI, run
+\`vale\` rather than lint: see \`promptless-terms vale-sync --help\`.
 
 usage:
   promptless-terms lint --base <ref> [options]
@@ -258,7 +284,7 @@ options:
                         to the repository path of the origin remote, such as acme/docs for
                         git@github.com:acme/docs.git, which is how Promptless names a collection.
                         Without an origin remote, and with --collection "", every entry applies.
-  --format table|json|csv|tsv|github   Output format
+  --format table|json|csv|tsv   Output format
   -h, --help            Show this help
 
 files:
@@ -269,11 +295,33 @@ files:
 output:
   One row per alert: file, line, column, severity, check, message, and match. severity is
   error, warning, or suggestion: casing and banned terms are errors, and terms to avoid and
-  acronyms are warnings. check names the Terms rule, such as Terms.Deprecated. match is the
-  text it matched. With --base, file is relative to the top of the repository.
+  acronyms are warnings, unless your Vale config sets another level. check names the Terms rule,
+  such as Terms.Deprecated. match is the text it matched. With --base, file is relative to the
+  top of the repository.
   A table on a terminal, and one JSON object per line otherwise. --format table|json|csv|tsv
-  chooses, and --format github prints GitHub Actions workflow commands, which annotate the
-  lines in a pull request. Notes on stderr say what lint checked and skipped.
+  chooses.
+
+  After the alerts, stderr has a \`promptless-terms lint:\` line that says what lint checked and
+  one that says what to do next. When stdin or stdout isn't a terminal, as for scripts and
+  agents, stderr also has these lines:
+    promptless-warning: {"code", "message", "next"}
+        A condition that changed how lint ran. next is a command that writes nothing, or null
+        when a person decides. The codes:
+          terms_style_not_synced   your Vale config has no Terms style, so lint checked without
+                                   it: run vale-sync
+          terms_style_stale        the Terms style in your Vale setup differs from the term
+                                   base, so lint checked with the current entries: run
+                                   vale-sync --yes
+          terms_style_name_taken   your own Vale style is named Terms, so lint checked without
+                                   your config: rename your style
+    promptless-summary: {"mode", "config", "terms", "collection", "entries", "files", "lines",
+                         "alerts", "errors", "next"}
+        The last line. mode is vale_config (Vale ran with your config) or standalone (Vale
+        applied the Terms style alone). config is your Vale config, or null. terms is synced,
+        fresh_render (your Terms style differs from the term base), or standalone. entries is
+        the number of approved entries for the collection. lines is the number of changed
+        lines, or null when lint checked whole files. next is the next step, as a command that
+        writes nothing, or null.
 
 Vale and manni:
   lint uses \`vale\` on PATH when it is version 3.23.0 or later, and otherwise downloads Vale
@@ -285,8 +333,6 @@ Vale and manni:
 examples:
   promptless-terms lint --base main
   promptless-terms lint docs/install.md docs/upgrade.md --format json
-  promptless-terms lint --base origin/main --format github   # in GitHub Actions, after
-                                                             # actions/checkout with fetch-depth: 0
 
 exit codes:
   0   no error-level alerts. An empty term base has nothing to check, and exits 0 with a note.
@@ -301,10 +347,129 @@ exit codes:
         manni_unavailable   no manni to run: run \`npm install -g @hawkeyexl/manni@4.34.0\`, or
                             set PROMPTLESS_MANNI
         manni_failed        manni could not render the term base into Vale rules
-        vale_failed         Vale stopped with an error
+        vale_failed         Vale stopped with an error, such as a style your Vale config names
+                            that isn't there: run \`vale sync\`
         nu_unavailable      no nushell to run with: install nushell 0.115.0 or later, or set PROMPTLESS_NU
   2   usage error
   3   found at least one error-level alert
+`
+
+export const VALE_SYNC_HELP = `promptless-terms vale-sync — write your term base into your repository's Vale setup
+
+Renders the approved entries of your term base into a Vale style named Terms, in your
+repository's StylesPath, and adds Terms to BasedOnStyles in each section of your Vale config that
+names styles. Your own \`vale\` then checks terms with the rest of your rules: in your editor, on
+your machine, and in CI. These are the same Terms rules Promptless's agents apply.
+
+vale-sync shows the files and the config change, and asks before it writes. It changes nothing
+else: not your own rules, not your vocabularies, and not .gitignore. When your config names no
+StylesPath, it adds StylesPath = .vale/styles.
+
+Whether to commit the Terms directory is your choice, and vale-sync says whether Git tracks it.
+  - Committed, \`vale\` checks terms with no Promptless credential. But Promptless's agents and
+    style scans also use a committed Terms style in place of the term base's own rules in this
+    repository. When the term base changes, they enforce the old entries until you run
+    \`promptless-terms vale-sync --yes\` again and commit. \`vale-sync --check\` in CI fails
+    when the committed style is out of date.
+  - Not committed, CI runs \`promptless-terms vale-sync --yes\` before \`vale\`, with
+    PROMPTLESS_CLI_API_SECRET set, and always checks with the current term base.
+
+The Terms directory is generated, and vale-sync replaces it each time. To change a rule, change
+its entry on the Promptless dashboard, or propose the change with \`promptless-terms propose\`.
+To change a rule's level, set it in your Vale config, such as \`Terms.Deprecated = error\` to
+fail on terms to avoid.
+
+usage:
+  promptless-terms vale-sync [options]
+
+options:
+  --dry-run             Print the plan and write nothing. Exits 0 even when the plan is blocked.
+  --yes                 Write without asking. Required when there is no terminal to ask on.
+  --check               Write nothing. Exit 3 when the Terms directory differs from the term base,
+                        or a section that names styles lacks Terms.
+  --allow-conflicts     Write even when one of your rules contradicts an entry
+  --config <path>       The Vale config to use. Defaults to the one Vale finds from the working
+                        directory: the nearest .vale.ini or _vale.ini up to the top of the
+                        repository.
+  --styles-path <dir>   The StylesPath to add, relative to the config, when the config names
+                        none. Defaults to .vale/styles.
+  --collection <repo>   The doc collection the repository is, as in \`promptless-terms lint\`.
+                        Entries limited to other collections are left out.
+  --format table|json   How --dry-run prints the plan: a table on a terminal, and one JSON
+                        object otherwise. --yes and --check print it only with --format json.
+  -h, --help            Show this help
+
+in CI:
+  Run vale-sync, then \`vale\`, in GitHub Actions for example:
+
+    - run: npm install --global @promptless/cli
+    - run: promptless-terms vale-sync --yes
+      env:
+        PROMPTLESS_CLI_API_SECRET: \${{ secrets.PROMPTLESS_CLI_API_SECRET }}
+    - run: vale docs
+
+  With a committed Terms style, run \`promptless-terms vale-sync --check\` instead, so the job
+  fails when the style is out of date.
+
+conflicts with your own rules:
+  vale-sync compares your substitution and existence rules and your vocabularies with the term
+  base, ignoring case except where only case differs, and lists:
+    contradicting_rule           your rule and an entry demand opposite words, or reject.txt
+                                 rejects an approved term. Blocks the sync, because no text
+                                 satisfies both. A person decides: change your rule, or the entry.
+    duplicate_rule               your rule and an entry flag the same term. Each occurrence gets
+                                 two alerts until you remove your pair.
+    vocab_accepts_avoided_term   a term to avoid is in your accept.txt, so Vale never reports it.
+                                 Remove it from accept.txt.
+    vocab_casing_differs         accept.txt cases a term differently from its entry
+  Rules that use patterns rather than plain words are counted, not compared.
+
+your existing rules:
+  Promptless's agents already apply this repository's Vale config and styles in the pull
+  requests they open here, so your rules need no upload. To add your word pairs to the term
+  base, propose them with \`promptless-terms propose\`; a person approves them on the dashboard.
+  To apply your other rules in every doc collection, set \`style.rules_collection\` in
+  promptless.yaml to this repository.
+
+plan:
+  --dry-run --format json prints one object: config, styles_path, collection, entries (the
+  approved entries for the collection), current (whether the Terms directory and the config
+  already match), rules_current (whether the Terms directory alone does), would_write and
+  would_remove (paths from the top of the repository), config_changes (each with section, key,
+  from, to, and line), tracked_by_git, conflicts (each with code, blocks, rule, file, line,
+  theirs or term, term_base, and message), proposable (pairs, the word pairs in your rules that
+  no entry names), not_compared (rules, files), warnings (each with code, message, and next),
+  and blocked (whether --yes would fail). --yes and --check print the plan only with --format
+  json, --yes with applied.
+
+warnings:
+  After a sync, each conflict and each of these is a \`promptless-warning:\` JSON line on stderr
+  with code, message, and next, a command that writes nothing, or null when a person decides.
+  At a terminal, each is a plain note instead.
+    section_opted_out       a section sets an empty BasedOnStyles, so its files aren't checked
+    terms_style_edited      someone edited the generated files, and vale-sync overwrote them
+    terms_style_tracked     Git tracks the Terms directory: see above on committing it
+    terms_style_gitignored  Git ignores the Terms directory: run vale-sync in CI
+    several_vale_configs    the repository has other Vale configs, which vale-sync left alone
+
+examples:
+  promptless-terms vale-sync --dry-run --format json   # plan
+  promptless-terms vale-sync --yes                     # apply
+  promptless-terms vale-sync --check                   # verify, in CI
+
+exit codes:
+  0   done, the Terms style was already current, or the plan was printed
+  1   failed: a \`promptless-error:\` JSON line on stderr gives the reason in "code", such as
+        no_vale_config             no Vale config here: \`promptless-terms lint\` needs none
+        terms_style_name_taken     your Vale setup has its own style named Terms: rename it
+        terms_conflicts            a rule of yours contradicts an entry: see --dry-run, or pass
+                                   --allow-conflicts
+        styles_path_outside_repo   StylesPath is outside the repository: point it inside
+        confirmation_required      no terminal to ask on: pass --yes, or --dry-run to see the plan
+        not_a_git_repo             vale-sync writes only inside a Git repository
+      and the codes \`promptless-terms lint\` lists
+  2   usage error
+  3   --check found a difference: run \`promptless-terms vale-sync --yes\`
 `
 
 export const MODULE_PATH_HELP = `promptless-terms module-path — print the path of the promptless-terms nushell module
@@ -332,6 +497,11 @@ export const TERMS_SUBCOMMANDS = [
   { name: 'revise', summary: 'Change one proposed entry from a JSON object on stdin', help: REVISE_HELP },
   { name: 'undo', summary: 'Reverse a proposal write or a revision', help: UNDO_HELP },
   { name: 'lint', summary: "Check your branch's changes against the approved entries", help: LINT_HELP },
+  {
+    name: 'vale-sync',
+    summary: "Write the approved entries into your repository's Vale styles as the Terms style",
+    help: VALE_SYNC_HELP,
+  },
   { name: 'module-path', summary: 'Print the path of the nushell module', help: MODULE_PATH_HELP },
 ] as const
 

@@ -1,100 +1,39 @@
 // promptless-terms lint end to end: the launcher runs the nushell CLI in a real Git repository,
-// against a local fake of the Promptless API that serves a TBX term base, with a fake
-// `promptless` on PATH that prints its credential. Vale and manni are real: the launcher uses
-// them from PATH, or downloads them into a cache this suite shares, as it does on first use.
+// against a local fake of the Promptless API that serves a TBX term base. Vale and manni are
+// real. See test-support.ts.
 
 import assert from 'node:assert/strict'
-import { execFileSync, spawn } from 'node:child_process'
-import { chmodSync, mkdirSync, mkdtempSync, writeFileSync } from 'node:fs'
-import { createServer } from 'node:http'
-import type { IncomingMessage, Server, ServerResponse } from 'node:http'
-import type { AddressInfo } from 'node:net'
+import { execFileSync } from 'node:child_process'
+import { existsSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { delimiter, dirname, join } from 'node:path'
+import { join } from 'node:path'
 import { after, before, describe, it } from 'node:test'
-import { fileURLToPath } from 'node:url'
 
-import { ERROR_LINE_PREFIX } from '../lib/errors'
-import { resolveManni } from '../lib/manni'
 import { resolveNu } from '../lib/nu'
-import { resolveVale } from '../lib/vale'
 import { nuDirectory } from './launcher'
-
-const MAIN = fileURLToPath(new URL('./main.ts', import.meta.url))
-// The launcher runs in the docs repository, where `--import tsx` would not resolve.
-const TSX = import.meta.resolve('tsx')
-
-/** A term base as the runtime writes it: TBX-Basic v3, with each limited entry's collection as a projectSubset. */
-function tbx(...entries: string[]): string {
-  return `<?xml version="1.0" encoding="UTF-8"?>
-<tbx xmlns="urn:iso:std:iso:30042:ed-2" type="TBX-Basic" style="dca" xml:lang="en">
-  <tbxHeader><fileDesc><sourceDesc><p>Acme term base</p></sourceDesc></fileDesc></tbxHeader>
-  <text>${entries.length > 0 ? `<body>${entries.join('')}</body>` : ''}</text>
-</tbx>
-`
-}
-
-function entry(id: string, preferred: string, deprecated: string[], collections: string[] = []): string {
-  const term = (label: string, status: string): string =>
-    `<termSec><term>${label}</term><termNote type="administrativeStatus">${status}-admn-sts</termNote></termSec>`
-  return `<conceptEntry id="${id}">${collections.map((name) => `<admin type="projectSubset">${name}</admin>`).join('')}
-    <langSec xml:lang="en">${term(preferred, 'preferredTerm')}${deprecated.map((label) => term(label, 'deprecatedTerm')).join('')}</langSec>
-  </conceptEntry>`
-}
+import {
+  FakePromptless,
+  entry,
+  errorCode,
+  git,
+  jsonLines,
+  repository,
+  runSummary,
+  summary,
+  tbx,
+  warnings,
+  write,
+} from './test-support'
+import type { Alert } from './test-support'
 
 /** sign in for every collection, API key for acme/docs only, and webhook for another collection. */
 const TERM_BASE = tbx(
   entry('sign-in', 'sign in', ['login']),
-  entry('api-key', 'API key', [], ['acme/docs']),
-  entry('webhook', 'webhook', ['web hook'], ['acme/other']),
+  entry('api-key', 'API key', [], { collections: ['acme/docs'] }),
+  entry('webhook', 'webhook', ['web hook'], { collections: ['acme/other'] }),
 )
 
-interface Run {
-  code: number | null
-  stdout: string
-  stderr: string
-}
-
-interface Alert {
-  file: string
-  line: number
-  column: number
-  severity: string
-  check: string
-  message: string
-  match: string
-}
-
-function alerts(stdout: string): Alert[] {
-  return stdout
-    .split('\n')
-    .filter((line) => line.length > 0)
-    .map((line) => JSON.parse(line))
-}
-
-/** Each alert as `file:line check match`, to compare in one assertion. */
-function summary(found: Alert[]): string[] {
-  return found.map((alert) => `${alert.file}:${alert.line} ${alert.check} ${alert.match}`)
-}
-
-function errorCode(stderr: string): string {
-  const line = stderr.split('\n').find((candidate) => candidate.startsWith(`${ERROR_LINE_PREFIX} `))
-  assert.ok(line, stderr)
-  return JSON.parse(line.slice(ERROR_LINE_PREFIX.length + 1)).code
-}
-
-function git(cwd: string, ...args: string[]): string {
-  return execFileSync(
-    'git',
-    ['-c', 'user.name=Writer', '-c', 'user.email=writer@example.com', '-c', 'commit.gpgsign=false', ...args],
-    { cwd, encoding: 'utf8' },
-  )
-}
-
-function write(repo: string, path: string, content: string): void {
-  mkdirSync(dirname(join(repo, path)), { recursive: true })
-  writeFileSync(join(repo, path), content)
-}
+const alerts = (stdout: string): Alert[] => jsonLines<Alert>(stdout)
 
 /**
  * A docs repository whose `main` has docs/guide.md and docs/notes.txt, with a `change` branch
@@ -124,81 +63,18 @@ function docsRepository(origin: string | null): string {
 }
 
 describe('promptless-terms lint', () => {
-  let server: Server
-  let baseUrl: string
-  let bin: string
-  let cache: string
-  let termBase = TERM_BASE
-  const exports: string[] = []
+  const api = new FakePromptless(TERM_BASE)
+  const run = (argv: string[], cwd: string, env: NodeJS.ProcessEnv = {}) => api.run(['lint', ...argv], cwd, env)
 
-  async function handle(req: IncomingMessage, res: ServerResponse): Promise<void> {
-    for await (const _ of req);
-    if (req.headers.authorization !== 'Bearer sk-pl-good') {
-      res.writeHead(401, { 'Content-Type': 'application/json' })
-      return void res.end(JSON.stringify({ error: 'authentication_failed', message: 'Authentication failed.' }))
-    }
-    const url = new URL(req.url ?? '/', baseUrl)
-    if (req.method === 'GET' && url.pathname === '/v1/term-export') {
-      exports.push(url.search)
-      res.writeHead(200, { 'Content-Type': 'application/x-tbx+xml' })
-      return void res.end(termBase)
-    }
-    res.writeHead(404, { 'Content-Type': 'application/json' })
-    res.end(JSON.stringify({ error: 'not_found', message: 'No such route.' }))
-  }
-
-  function run(argv: string[], cwd: string, env: NodeJS.ProcessEnv = {}): Promise<Run> {
-    return new Promise((resolve, reject) => {
-      const child = spawn(process.execPath, ['--import', TSX, MAIN, 'lint', ...argv], {
-        cwd,
-        env: {
-          ...process.env,
-          PATH: [bin, process.env.PATH ?? ''].join(delimiter),
-          XDG_CACHE_HOME: cache,
-          FAKE_API: baseUrl,
-          ...env,
-        },
-      })
-      let stdout = ''
-      let stderr = ''
-      child.stdout.on('data', (chunk) => (stdout += chunk))
-      child.stderr.on('data', (chunk) => (stderr += chunk))
-      child.on('error', reject)
-      child.on('close', (code) => resolve({ code, stdout, stderr }))
-      child.stdin.end()
-    })
-  }
-
-  before(async () => {
-    server = createServer((req, res) => void handle(req, res))
-    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
-    baseUrl = `http://127.0.0.1:${(server.address() as AddressInfo).port}`
-    bin = mkdtempSync(join(tmpdir(), 'promptless-bin-'))
-    cache = mkdtempSync(join(tmpdir(), 'promptless-cache-'))
-    writeFileSync(
-      join(bin, 'promptless'),
-      `#!/bin/sh
-echo "{\\"token\\":\\"sk-pl-good\\",\\"api_base_url\\":\\"$FAKE_API\\",\\"org_id\\":\\"org_1\\",\\"expires_at\\":null}"
-`,
-    )
-    chmodSync(join(bin, 'promptless'), 0o755)
-    // Download what isn't on PATH once here, rather than inside the first test's time.
-    const env = { ...process.env, XDG_CACHE_HOME: cache }
-    await resolveNu({ env })
-    await resolveVale({ env })
-    resolveManni({ env })
-  })
-
-  after(() => {
-    server.close()
-  })
+  before(() => api.start())
+  after(() => api.stop())
 
   it("reports the alerts on the branch's changed lines, for the collection origin names", async () => {
     const repo = docsRepository('git@github.com:Acme/Docs.git')
     const result = await run(['--base', 'main'], join(repo, 'docs'))
 
     assert.equal(result.code, 3, result.stderr)
-    assert.equal(exports.at(-1), '?format=tbx3&review_status=approved')
+    assert.equal(api.exports.at(-1), '?format=tbx3&review_status=approved')
     // The unchanged login and api key lines, the .txt file, and acme/other's web hook are left out.
     assert.deepEqual(summary(alerts(result.stdout)), [
       'docs/guide.md:8 Terms.Deprecated login',
@@ -213,7 +89,18 @@ echo "{\\"token\\":\\"sk-pl-good\\",\\"api_base_url\\":\\"$FAKE_API\\",\\"org_id
       message: "Use 'API key' instead of 'api key'.",
       match: 'api key',
     })
-    assert.match(result.stderr, /checked 2 files with the approved entries for the collection acme\/docs\./)
+    assert.deepEqual(runSummary(result.stderr), {
+      mode: 'standalone',
+      config: null,
+      terms: 'standalone',
+      collection: 'acme/docs',
+      entries: 2,
+      files: 2,
+      lines: 5,
+      alerts: 2,
+      errors: 1,
+      next: 'promptless-terms vale-sync --help',
+    })
   })
 
   it('reports every line with --all-lines, and every entry with --collection ""', async () => {
@@ -246,26 +133,18 @@ echo "{\\"token\\":\\"sk-pl-good\\",\\"api_base_url\\":\\"$FAKE_API\\",\\"org_id
       'docs/guide.md:8 Terms.Deprecated login',
     ])
     assert.match(result.stderr, /skipped docs\/notes\.txt/)
-    assert.match(result.stderr, /for every collection\./)
-  })
-
-  it('writes GitHub Actions annotations', async () => {
-    const repo = docsRepository('git@github.com:acme/docs.git')
-    const result = await run(['--base', 'main', '--format', 'github'], repo)
-
-    assert.equal(result.code, 3, result.stderr)
-    assert.deepEqual(result.stdout.trim().split('\n'), [
-      "::warning file=docs/guide.md,line=8,col=8,title=Terms.Deprecated::Use 'sign in' instead of 'login'.",
-      "::error file=docs/new.mdx,line=3,col=9,title=Terms.Casing::Use 'API key' instead of 'api key'.",
-    ])
+    assert.deepEqual(
+      [runSummary(result.stderr).collection, runSummary(result.stderr).entries, runSummary(result.stderr).lines],
+      [null, 3, null],
+    )
   })
 
   it('exits 0 with a note and runs neither tool when the term base has no approved entries, or no file changed', async () => {
     const repo = docsRepository('git@github.com:acme/docs.git')
     const missing = { PROMPTLESS_VALE: '/nonexistent/vale', PROMPTLESS_MANNI: '/nonexistent/manni' }
-    termBase = tbx()
+    api.termBase = tbx()
     const empty = await run(['--base', 'main'], repo, missing)
-    termBase = TERM_BASE
+    api.termBase = TERM_BASE
     git(repo, 'add', '.')
     git(repo, 'commit', '--quiet', '-m', 'Commit the rest')
     const unchanged = await run(['--base', 'HEAD'], repo, missing)
@@ -286,8 +165,10 @@ echo "{\\"token\\":\\"sk-pl-good\\",\\"api_base_url\\":\\"$FAKE_API\\",\\"org_id
       run(['--base', 'main', 'docs/guide.md'], repo),
       run(['docs'], repo),
       run(['--base', 'main', '--format', 'yaml'], repo),
+      run(['--base', 'main', '--format', 'github'], repo),
       run(['--base', 'main', '--bogus'], repo),
       run(['--base', 'main'], repo, { PROMPTLESS_VALE: '/nonexistent/vale' }),
+      run(['--base', 'main'], repo, { FAKE_SIGNED_OUT: '1' }),
     ])
 
     assert.deepEqual(
@@ -300,9 +181,144 @@ echo "{\\"token\\":\\"sk-pl-good\\",\\"api_base_url\\":\\"$FAKE_API\\",\\"org_id
         [2, 'bad_arguments'],
         [2, 'bad_arguments'],
         [2, 'bad_arguments'],
+        [2, 'bad_arguments'],
         [1, 'vale_unavailable'],
+        [1, 'not_logged_in'],
       ],
     )
+  })
+})
+
+/**
+ * A docs repository with its own Vale config, whose style Acme flags "simply" and whose
+ * CHANGELOG.md section opts out, on a `change` branch that adds lines with a term to avoid, a
+ * miscased term, and "simply", to docs/guide.md and to CHANGELOG.md.
+ */
+function valeRepository(): string {
+  const repo = repository({
+    '.vale.ini': 'StylesPath = styles\n\n[*.md]\nBasedOnStyles = Acme\n\n[CHANGELOG.md]\nBasedOnStyles =\n',
+    'styles/Acme/Simply.yml': 'extends: existence\nmessage: "Don\'t write \'%s\'."\nlevel: error\ntokens:\n  - simply\n',
+    'docs/guide.md': '# Guide\n\nAn old login line stays as it is.\n',
+    'CHANGELOG.md': '# Changes\n',
+  })
+  git(repo, 'switch', '--quiet', '-c', 'change')
+  write(repo, 'docs/guide.md', '# Guide\n\nAn old login line stays as it is.\n\nSimply login with your api key.\n')
+  write(repo, 'CHANGELOG.md', '# Changes\n\nSimply login with your api key.\n')
+  return repo
+}
+
+describe('promptless-terms lint with your Vale setup', () => {
+  const api = new FakePromptless(TERM_BASE)
+  const run = (argv: string[], cwd: string, env: NodeJS.ProcessEnv = {}) => api.run(['lint', ...argv], cwd, env)
+
+  before(() => api.start())
+  after(() => api.stop())
+
+  it('checks the term base alone without a synced Terms style, and names the vale-sync command to run next', async () => {
+    const repo = valeRepository()
+    const result = await run(['--base', 'main'], repo)
+
+    assert.equal(result.code, 3, result.stderr)
+    // Without your config, Vale checks CHANGELOG.md too, and your Acme rule doesn't run.
+    assert.deepEqual(summary(alerts(result.stdout)), [
+      'CHANGELOG.md:3 Terms.Deprecated login',
+      'CHANGELOG.md:3 Terms.Casing api key',
+      'docs/guide.md:5 Terms.Deprecated login',
+      'docs/guide.md:5 Terms.Casing api key',
+    ])
+    assert.deepEqual(
+      warnings(result.stderr).map((warning) => [warning.code, warning.next]),
+      [['terms_style_not_synced', 'promptless-terms vale-sync --dry-run']],
+    )
+    assert.deepEqual(
+      [runSummary(result.stderr).mode, runSummary(result.stderr).config, runSummary(result.stderr).next],
+      ['standalone', '.vale.ini', 'promptless-terms vale-sync --dry-run'],
+    )
+    assert.equal(git(repo, 'status', '--porcelain'), ' M CHANGELOG.md\n M docs/guide.md\n')
+  })
+
+  it("runs Vale with your config once vale-sync wrote the Terms style, and keeps only the Terms alerts", async () => {
+    const repo = valeRepository()
+    const synced = await api.run(['vale-sync', '--yes'], repo)
+    const result = await run(['--base', 'main'], repo)
+    const config = readFileSync(join(repo, '.vale.ini'), 'utf8')
+    write(repo, '.vale.ini', config.replace('BasedOnStyles = Acme, Terms\n', 'BasedOnStyles = Acme, Terms\nTerms.Deprecated = error\n'))
+    const leveled = await run(['docs/guide.md', '--format', 'json'], repo)
+
+    assert.equal(synced.code, 0, synced.stderr)
+    assert.equal(result.code, 3, result.stderr)
+    // Your config opts CHANGELOG.md out, and lint leaves out your own Acme.Simply alerts.
+    assert.deepEqual(summary(alerts(result.stdout)), ['docs/guide.md:5 Terms.Deprecated login', 'docs/guide.md:5 Terms.Casing api key'])
+    assert.deepEqual(warnings(result.stderr), [])
+    assert.deepEqual(
+      [runSummary(result.stderr).mode, runSummary(result.stderr).terms, runSummary(result.stderr).next],
+      ['vale_config', 'synced', 'vale .'],
+    )
+    // A Terms level in your config applies.
+    assert.equal(leveled.code, 3, leveled.stderr)
+    assert.deepEqual(
+      alerts(leveled.stdout).map((alert) => [alert.line, alert.check, alert.severity]),
+      [
+        [3, 'Terms.Deprecated', 'error'],
+        [5, 'Terms.Deprecated', 'error'],
+        [5, 'Terms.Casing', 'error'],
+      ],
+    )
+  })
+
+  it('checks with the current term base when the synced Terms style is out of date, and says so', async () => {
+    const repo = valeRepository()
+    await api.run(['vale-sync', '--yes'], repo)
+    api.termBase = tbx(entry('sign-in', 'sign in', ['login', 'log in']), entry('key', 'key', ['api key']))
+    const result = await run(['--base', 'main'], repo)
+    api.termBase = TERM_BASE
+
+    assert.equal(result.code, 0, result.stderr)
+    assert.deepEqual(summary(alerts(result.stdout)), ['docs/guide.md:5 Terms.Deprecated login', 'docs/guide.md:5 Terms.Deprecated api key'])
+    assert.deepEqual(
+      warnings(result.stderr).map((warning) => [warning.code, warning.next]),
+      [['terms_style_stale', 'promptless-terms vale-sync --dry-run']],
+    )
+    assert.equal(runSummary(result.stderr).terms, 'fresh_render')
+    assert.match(readFileSync(join(repo, 'styles/Terms/Casing.yml'), 'utf8'), /API key/)
+  })
+
+  it('checks the term base alone when your own style is named Terms, and says why', async () => {
+    const repo = valeRepository()
+    write(repo, 'styles/Terms/Jargon.yml', 'extends: existence\nmessage: x\ntokens: [synergy]\n')
+    const result = await run(['--base', 'main'], repo)
+
+    assert.equal(result.code, 3, result.stderr)
+    assert.deepEqual(
+      warnings(result.stderr).map((warning) => [warning.code, warning.next]),
+      [['terms_style_name_taken', null]],
+    )
+    assert.equal(runSummary(result.stderr).mode, 'standalone')
+  })
+
+  it('needs a credential even with a synced Terms style', async () => {
+    const repo = valeRepository()
+    await api.run(['vale-sync', '--yes'], repo)
+    const result = await run(['--base', 'main'], repo, { FAKE_SIGNED_OUT: '1' })
+
+    assert.deepEqual([result.code, errorCode(result.stderr)], [1, 'not_logged_in'])
+  })
+
+  it('offers to run vale-sync on a terminal, after the alerts', async () => {
+    const declined = valeRepository()
+    const accepted = valeRepository()
+    const no = await api.runInTerminal(['lint', '--base', 'main'], declined, [['vale-sync`. [y/N]', 'n']])
+    const yes = await api.runInTerminal(['lint', '--base', 'main'], accepted, [
+      ['vale-sync`. [y/N]', 'y'],
+      ['Write these files', 'y'],
+    ])
+
+    assert.equal(no.code, 3, no.stdout)
+    assert.ok(no.stdout.indexOf('Terms.Casing') < no.stdout.indexOf('[y/N]'), no.stdout)
+    assert.ok(!no.stdout.includes('promptless-warning:'), no.stdout)
+    assert.equal(git(declined, 'status', '--porcelain'), ' M CHANGELOG.md\n M docs/guide.md\n')
+    assert.equal(yes.code, 3, yes.stdout)
+    assert.ok(existsSync(join(accepted, 'styles/Terms/.promptless-terms.json')), yes.stdout)
   })
 })
 
@@ -402,12 +418,5 @@ describe('lint.nu', () => {
       remotes.map((url) => evaluate(`{name: (lint remote-collection '${url}')}`)),
       [{ name: 'acme/docs' }, { name: 'group/sub/project' }, { name: 'acme/docs' }, { name: null }, { name: null }],
     )
-  })
-
-  it('escapes GitHub workflow command data and properties', () => {
-    const alert = "[{file: 'a,b.md', line: 1, column: 2, severity: suggestion, check: 'Terms.X', message: \"100%\\nsure: yes\", match: x}]"
-    assert.deepEqual(evaluate(`${alert} | lint github-annotations`), [
-      '::notice file=a%2Cb.md,line=1,col=2,title=Terms.X::100%25%0Asure: yes',
-    ])
   })
 })

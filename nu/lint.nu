@@ -1,7 +1,7 @@
 # The parts of `promptless-terms lint` that read Git's and Vale's output and write Vale's config.
-# promptless-terms.nu uses them; they are not part of its interface. promptless-terms.nu exports a
-# command named `get`, which replaces the built-in one here too, so this file reads values with
-# cell paths instead.
+# check.nu uses them; they are not part of promptless-terms.nu's interface. promptless-terms.nu
+# exports a command named `get`, which replaces the built-in one here too, so this file reads
+# values with cell paths instead.
 
 # The extensions lint checks: the formats Vale reads in Promptless's own Terms check, with the
 # helper program Vale needs to read the ones that need one.
@@ -119,23 +119,4 @@ export def alerts [changed: oneof<table, nothing>]: record -> table {
         } }
     } | flatten)
     $rows | sort-by file line column
-}
-
-# The alerts as GitHub Actions workflow commands, which annotate each line in the pull request.
-# https://docs.github.com/en/actions/reference/workflows-and-actions/workflow-commands
-export def github-annotations []: table -> list<string> {
-    each {|alert|
-        let level = match $alert.severity { "error" => "error", "warning" => "warning", _ => "notice" }
-        let properties = ({file: $alert.file, line: $alert.line, col: $alert.column, title: $alert.check}
-            | items {|key, value| $"($key)=($value | into string | escape-property)" } | str join ",")
-        $"::($level) ($properties)::($alert.message | escape-data)"
-    }
-}
-
-def escape-data []: string -> string {
-    str replace --all '%' '%25' | str replace --all "\r" '%0D' | str replace --all "\n" '%0A'
-}
-
-def escape-property []: string -> string {
-    escape-data | str replace --all ':' '%3A' | str replace --all ',' '%2C'
 }
