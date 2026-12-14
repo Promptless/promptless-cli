@@ -45,7 +45,7 @@ async function main(): Promise<void> {
     return unavailable('nu_unavailable', err)
   }
   const env = { ...process.env }
-  if (parsed.lints) {
+  if (parsed.needsVale) {
     try {
       env.PROMPTLESS_VALE = await resolveVale({ onDownload: downloading('Vale') })
     } catch (err) {
@@ -70,10 +70,12 @@ async function main(): Promise<void> {
     stdio: ['inherit', 'inherit', 'pipe'],
     env,
   })
+  // Decoded as UTF-8 across chunks, so a character split between two chunks stays whole.
+  child.stderr.setEncoding('utf8')
   let held: string | null = ''
-  child.stderr.on('data', (chunk: Buffer) => {
+  child.stderr.on('data', (chunk: string) => {
     if (held === null) return void process.stderr.write(chunk)
-    held += chunk.toString()
+    held += chunk
     if (!mayBeErrorReport(held)) {
       process.stderr.write(held)
       held = null

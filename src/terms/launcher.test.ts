@@ -11,31 +11,31 @@ describe('parseTermsArgs', () => {
       kind: 'run',
       argv: ['list', '--status', 'proposed'],
       readsStdin: false,
-      lints: false,
+      needsVale: false,
     })
     assert.deepEqual(parseTermsArgs(['propose', '--dry-run']), {
       kind: 'run',
       argv: ['propose', '--dry-run'],
       readsStdin: true,
-      lints: false,
+      needsVale: false,
     })
     assert.deepEqual(parseTermsArgs(['lint', '--base', 'main']), {
       kind: 'run',
       argv: ['lint', '--base', 'main'],
       readsStdin: false,
-      lints: true,
+      needsVale: true,
     })
     assert.deepEqual(parseTermsArgs(['vale-sync', '--yes']), {
       kind: 'run',
       argv: ['vale-sync', '--yes'],
       readsStdin: false,
-      lints: true,
+      needsVale: true,
     })
     assert.deepEqual(parseTermsArgs(['revise', 'api-key']), {
       kind: 'run',
       argv: ['revise', 'api-key'],
       readsStdin: true,
-      lints: false,
+      needsVale: false,
     })
   })
 

@@ -389,8 +389,8 @@ options:
                         or a section that names styles lacks Terms.
   --allow-conflicts     Write even when one of your rules contradicts an entry
   --config <path>       The Vale config to use. Defaults to the one Vale finds from the working
-                        directory: the nearest .vale.ini or _vale.ini up to the top of the
-                        repository.
+                        directory: the nearest .vale.ini, or another name Vale reads, such as
+                        _vale.ini, up to the top of the repository.
   --styles-path <dir>   The StylesPath to add, relative to the config, when the config names
                         none. Defaults to .vale/styles.
   --collection <repo>   The doc collection the repository is, as in \`promptless-terms lint\`.
@@ -413,7 +413,8 @@ in CI:
 
 conflicts with your own rules:
   vale-sync compares your substitution and existence rules and your vocabularies with the term
-  base, ignoring case except where only case differs, and lists:
+  base, matching case as Vale does: by case for a vocabulary and for a rule without
+  \`ignorecase: true\`. It lists:
     contradicting_rule           your rule and an entry demand opposite words, or reject.txt
                                  rejects an approved term. Blocks the sync, because no text
                                  satisfies both. A person decides: change your rule, or the entry.

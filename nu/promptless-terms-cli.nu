@@ -103,11 +103,6 @@ def "main undo" [write_id: string, --format: oneof<string, nothing>]: nothing ->
     attempt $format { promptless-terms undo $write_id }
 }
 
-# `count` of `noun`, as "1 change" or "2 changes".
-def count-of [count: int, noun: string]: nothing -> string {
-    if $count == 1 { $"1 ($noun)" } else { $"($count) ($noun)s" }
-}
-
 # Print a warning from `command`: as a note when a person is at the terminal, and otherwise as a
 # `promptless-warning:` line, for scripts and agents.
 def warn [command: string, warning: record]: nothing -> nothing {
@@ -231,7 +226,7 @@ def report-sync [plan: record]: nothing -> nothing {
         }
     }
     for conflict in $plan.conflicts {
-        warn vale-sync {code: $conflict.code, message: $conflict.message, next: "promptless-terms vale-sync --dry-run"}
+        warn vale-sync {code: $conflict.code, message: $conflict.message, next: (if $conflict.blocks { null } else { "promptless-terms vale-sync --dry-run" })}
     }
     for warning in $plan.warnings { warn vale-sync $warning }
 }
@@ -290,7 +285,7 @@ def "main vale-sync" [
         }
         let differences = ([
             (if not $plan.rules_current { $"($terms) differs from the term base" })
-            (if ($plan.config_changes | is-not-empty) { $"($plan.config) needs (count-of ($plan.config_changes | length) 'change'): see `promptless-terms vale-sync --dry-run`" })
+            (if ($plan.config_changes | is-not-empty) { $"($plan.config) needs (check count ($plan.config_changes | length) 'change'): see `promptless-terms vale-sync --dry-run`" })
         ] | compact | str join ", and ")
         check note vale-sync $"($differences). Run `promptless-terms vale-sync --yes` to update it."
         exit 3

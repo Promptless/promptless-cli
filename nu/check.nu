@@ -188,7 +188,7 @@ def run-vale [config: string, cwd: string, files: list<string>, home: string, sh
 }
 
 # `count` of `noun`, as "1 file" or "2 files".
-def count [count: int, noun: string]: nothing -> string {
+export def count [count: int, noun: string]: nothing -> string {
     if $count == 1 { $"1 ($noun)" } else { $"($count) ($noun)s" }
 }
 
@@ -218,7 +218,9 @@ def lint-plan [setup: oneof<record, nothing>, top: string]: nothing -> record {
             warnings: []
         }
     }
-    match $setup.state {
+    # A synced style no section applies checks nothing, so lint runs as for a missing one.
+    let state = if $setup.state == "synced" and not (valeconf applies-terms $setup) { "missing" } else { $setup.state }
+    match $state {
         "synced" => {
             {
                 mode: vale_config
@@ -324,7 +326,7 @@ export def lint-run [
         report: ([$"checked ($checked) against (count $entries 'approved term') for ($scope)($setup_used): ($found_text)." $result.plan.next_note] | compact)
         warnings: $result.plan.warnings
         summary: ($summary | merge {terms: $result.plan.terms, next: $result.plan.next, alerts: ($alerts | length), errors: $errors})
-        offer_sync: ($setup != null and $setup.state == "missing")
+        offer_sync: ($result.plan.warnings | any {|warning| $warning.code == "terms_style_not_synced" })
     }
 }
 
@@ -419,6 +421,12 @@ export def vale-sync [
         error make {msg: $"styles_path_outside_repo: The styles directory ($styles) is outside the repository, and vale-sync writes only inside it. ($fix)"}
     }
     let terms = ($styles | path join Terms)
+    if not (valeconf inside $terms $top) {
+        error make {msg: $"styles_path_outside_repo: The Terms directory in ($setup.shown)'s StylesPath leads outside the repository, and vale-sync writes only inside it. Make (valeconf relative $top $styles)/Terms a directory in this repository."}
+    }
+    if ($terms | path exists) and (valeconf marker-of $terms) == null {
+        error make {msg: (valeconf name-taken ($setup | merge {terms: $terms}) $top)}
+    }
 
     let vale = (tool vale PROMPTLESS_VALE vale_unavailable)
     let listed = do {
@@ -467,25 +475,62 @@ export def vale-sync [
         rm --recursive --force $work
         return ($plan | insert applied false)
     }
-    try {
-        mkdir $terms
-        for file in $plan.would_remove { rm --force ($top | path join $file) }
-        for file in (valeconf rule-files $result.fresh) { cp ($result.fresh | path join $file) ($terms | path join $file) }
-        $result.marker | to json --indent 2 | save --force ($terms | path join $valeconf.MARKER)
-        if ($plan.config_changes | is-not-empty) {
-            valeconf apply-changes $setup.text ($plan.config_changes | where key == BasedOnStyles) $styles_path | save --force $setup.config
-        }
-    } catch {|error|
-        rm --recursive --force $work
-        error make {msg: $"internal_error: vale-sync could not write ($error.msg)"}
-    }
+    write-style $terms $plan.would_remove $result $setup ($plan.config_changes | where key == BasedOnStyles) $styles_path $top $work
     rm --recursive --force $work
     $plan | insert applied true
 }
 
+# Write the fresh render of `result` as the Terms directory `terms`, and the config changes, so
+# that a failure leaves the Terms directory and the config as they were. The new directory is
+# built beside `terms`, from a copy of it without the files in `remove` (paths from the top of the
+# repository), and then takes its place. Replaces only a directory vale-sync marked as its own.
+def write-style [terms: string, remove: list<string>, result: record, setup: record, changes: table, styles_path: oneof<string, nothing>, top: string, work: string]: nothing -> nothing {
+    let styles = ($terms | path dirname)
+    let suffix = (random chars --length 8)
+    let staging = ($styles | path join $".Terms.promptless-terms-new-($suffix)")
+    let backup = ($styles | path join $".Terms.promptless-terms-old-($suffix)")
+    let config_staging = $"($setup.config).promptless-terms-new-($suffix)"
+    let fail = {|reason|
+        rm --recursive --force $work $staging $config_staging
+        error make {msg: $"internal_error: vale-sync could not write, and changed nothing: ($reason)"}
+    }
+    # Checked again here, since a person may have answered the question long after the plan.
+    if ($terms | path exists) and (valeconf marker-of $terms) == null {
+        rm --recursive --force $work
+        error make {msg: (valeconf name-taken ($setup | merge {terms: $terms}) $top)}
+    }
+    try {
+        mkdir $styles
+        if ($terms | path exists) { cp --recursive $terms $staging } else { mkdir $staging }
+        for file in $remove { rm --force ($staging | path join ($file | path basename)) }
+        for file in (valeconf rule-files $result.fresh) { cp --force ($result.fresh | path join $file) ($staging | path join $file) }
+        let manni = (^(tool manni PROMPTLESS_MANNI manni_unavailable) --version | complete | $in.stdout | str trim)
+        {generated_by: "promptless-terms vale-sync", manni: $manni} | merge $result.marker | to json --indent 2 | save --force ($staging | path join $valeconf.MARKER)
+        if ($changes | is-not-empty) or $styles_path != null {
+            valeconf apply-changes $setup.text $changes $styles_path | save --force $config_staging
+        }
+    } catch {|error| do $fail $error.msg }
+    let existed = ($terms | path exists)
+    try {
+        if $existed { mv $terms $backup }
+        mv $staging $terms
+        if ($config_staging | path exists) { mv --force $config_staging $setup.config }
+    } catch {|error|
+        if ($backup | path exists) {
+            rm --recursive --force $terms
+            mv $backup $terms
+        } else if not $existed {
+            rm --recursive --force $terms
+        }
+        do $fail $error.msg
+    }
+    rm --recursive --force $backup
+}
+
 # The plan of a sync: render the term base into `work`, compare it with the Terms directory
 # `terms`, the config, and the team's rules, and return {plan, fresh, marker}, or null when no
-# entry applies to `collection`.
+# entry applies to `collection`. vale-sync adds the generator and manni's version to `marker` when
+# it writes.
 def sync-plan [
     setup: record
     resolved: record
@@ -581,8 +626,6 @@ def sync-plan [
         blocked: $blocked
     }
     let marker = {
-        generated_by: "promptless-terms vale-sync"
-        manni: (^(tool manni PROMPTLESS_MANNI manni_unavailable) --version | complete | $in.stdout | str trim)
         collection: $collection
         entries: ($entries | length)
         rules_sha256: $fresh_digest

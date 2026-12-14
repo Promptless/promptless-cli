@@ -3,7 +3,7 @@
 // serves a TBX term base. Vale and manni are real. See test-support.ts.
 
 import assert from 'node:assert/strict'
-import { existsSync, mkdtempSync, readFileSync, readdirSync } from 'node:fs'
+import { chmodSync, existsSync, mkdtempSync, readFileSync, readdirSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { after, before, describe, it } from 'node:test'
@@ -350,6 +350,74 @@ describe('promptless-terms vale-sync', () => {
         ['sdk/.vale.ini', 'promptless-terms vale-sync --config .vale.ini --dry-run'],
       ],
     )
+  })
+
+  it('keeps the comments, order, and repeated keys of your config, and edits it once', async () => {
+    const config = [
+      '# Acme Vale setup',
+      'StylesPath = styles ; shared with the site',
+      'Vocab = Acme',
+      '',
+      '[*.md]',
+      'BasedOnStyles = Vale',
+      'BasedOnStyles = Acme # house style',
+      'Acme.Words = warning',
+      '',
+      '; release notes',
+      '[CHANGELOG.md]',
+      'BasedOnStyles =',
+      '',
+    ].join('\n')
+    const repo = repository({ '.vale.ini': config, ...NO_CONFLICTS })
+    const first = await sync(['--yes'], repo)
+    const again = await plan(repo)
+
+    assert.equal(first.code, 0, first.stderr)
+    assert.equal(readFileSync(join(repo, '.vale.ini'), 'utf8'), config.replace('Acme # house style', 'Acme, Terms # house style'))
+    assert.deepEqual([again.current, again.config_changes], [true, []])
+    assert.deepEqual(readdirSync(join(repo, 'styles')).sort(), ['Acme', 'Terms', 'config'])
+  })
+
+  it('matches case as Vale does: by case unless a rule sets ignorecase', async () => {
+    const byCase = {
+      'styles/Acme/Banned.yml': 'extends: existence\nmessage: "%s"\ntokens:\n  - github\n',
+      'styles/config/vocabularies/Acme/reject.txt': 'github\n',
+    }
+    const anyCase = {
+      'styles/Acme/Banned.yml': 'extends: existence\nmessage: "%s"\nignorecase: true\ntokens:\n  - github\n',
+      'styles/config/vocabularies/Acme/accept.txt': 'Acme\n',
+    }
+    const found = await Promise.all([repository({ '.vale.ini': CONFIG, ...byCase }), repository({ '.vale.ini': CONFIG, ...anyCase })].map((repo) => plan(repo)))
+
+    assert.deepEqual(
+      found.map((each) => each.conflicts.map((conflict) => `${conflict.code} ${conflict.file}`)),
+      [[], ['contradicting_rule styles/Acme/Banned.yml']],
+    )
+  })
+
+  it('refuses a Terms directory of your own in the --styles-path you name, and writes nothing', async () => {
+    const repo = repository({ '.vale.ini': '[*.md]\nBasedOnStyles = Vale\n', '.vale/styles/Terms/Jargon.yml': 'extends: existence\nmessage: x\ntokens: [synergy]\n' })
+    const result = await sync(['--yes'], repo)
+
+    assert.deepEqual([result.code, errorCode(result.stderr)], [1, 'terms_style_name_taken'])
+    assert.deepEqual(changed(repo), [])
+  })
+
+  it('leaves the Terms style and the config as they were when a write fails', async () => {
+    const repo = repository({ '.vale.ini': CONFIG, ...NO_CONFLICTS })
+    await sync(['--yes'], repo)
+    write(repo, '.vale.ini', `${CONFIG}\n[docs/*.md]\nBasedOnStyles = Acme\n`)
+    const before = readdirSync(join(repo, 'styles/Terms')).map((file) => [file, readFileSync(join(repo, 'styles/Terms', file), 'utf8')])
+    api.termBase = tbx(entry('allowlist', 'allowlist', ['whitelist']), entry('sign-in', 'sign in', ['log in']))
+    // The config is written beside itself first, which a read-only repository directory refuses.
+    chmodSync(repo, 0o555)
+    const failed = await sync(['--yes'], repo).finally(() => chmodSync(repo, 0o755))
+    api.termBase = TERM_BASE
+
+    assert.deepEqual([failed.code, errorCode(failed.stderr)], [1, 'internal_error'])
+    assert.deepEqual(readdirSync(join(repo, 'styles/Terms')).map((file) => [file, readFileSync(join(repo, 'styles/Terms', file), 'utf8')]), before)
+    assert.deepEqual(readdirSync(join(repo, 'styles')).sort(), ['Acme', 'Terms', 'config'])
+    assert.equal(readFileSync(join(repo, '.vale.ini'), 'utf8'), `${CONFIG}\n[docs/*.md]\nBasedOnStyles = Acme\n`)
   })
 
   it('asks on a terminal before it writes', async () => {

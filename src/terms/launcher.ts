@@ -9,7 +9,7 @@ import { TERMS_HELP, TERMS_SUBCOMMANDS } from './help'
 export type ParsedTermsArgs =
   | { kind: 'help'; text: string }
   | { kind: 'module-path' }
-  | { kind: 'run'; argv: string[]; readsStdin: boolean; lints: boolean }
+  | { kind: 'run'; argv: string[]; readsStdin: boolean; needsVale: boolean }
   | { kind: 'usage_error'; message: string; help: string }
 
 /** Parse the arguments of promptless-terms. */
@@ -31,7 +31,7 @@ export function parseTermsArgs(argv: string[]): ParsedTermsArgs {
     kind: 'run',
     argv,
     readsStdin: subcommand === 'propose' || subcommand === 'revise',
-    lints: subcommand === 'lint' || subcommand === 'vale-sync',
+    needsVale: subcommand === 'lint' || subcommand === 'vale-sync',
   }
 }
 

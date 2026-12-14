@@ -11,7 +11,7 @@ export const MARKER = ".promptless-terms.json"
 export const DEFAULT_STYLES_PATH = ".vale/styles"
 
 # The names Vale reads a config from, in the order it looks for them in a directory.
-const CONFIG_NAMES = [".vale.ini", "_vale.ini"]
+const CONFIG_NAMES = [".vale", "_vale", "vale.ini", ".vale.ini", "_vale.ini"]
 
 # `path` as an absolute path with every symbolic link resolved, so paths under /tmp and
 # /private/tmp compare equal. `path expand` resolves links only in a path that exists, so the
@@ -45,8 +45,8 @@ export def relative [from: string, to: string]: nothing -> string {
     if ($parts | is-empty) { "." } else { $parts | path join }
 }
 
-# The Vale config Vale finds from `start`: the first .vale.ini or _vale.ini in `start` or a parent
-# directory, up to the top of the repository `top`. Null when there is none.
+# The Vale config Vale finds from `start`: the first file with one of CONFIG_NAMES in `start` or a
+# parent directory, up to the top of the repository `top`. Null when there is none.
 export def find-config [start: string, top: string]: nothing -> oneof<string, nothing> {
     mut directory = (real $start)
     let top = (real $top)
@@ -74,7 +74,8 @@ export def other-configs [top: string, config: string, styles: oneof<string, not
 }
 
 # A Vale config's lines as rows: line (from 1), section (null before the first section header),
-# key (null for a section header), and value. Comments and blank lines are left out.
+# key (null for a section header), and value, without an inline comment, which Vale reads after
+# whitespace and `#` or `;`. Comments and blank lines are left out.
 export def ini [text: string]: nothing -> table {
     mut section: oneof<string, nothing> = null
     mut rows = []
@@ -85,7 +86,8 @@ export def ini [text: string]: nothing -> table {
             $rows = ($rows | append {line: ($entry.index + 1), section: $section, key: null, value: null})
         } else if not ($line =~ '^[#;]') and ($line | str contains "=") {
             let pair = ($line | parse --regex '^(?<key>[^=]+?)\s*=\s*(?<value>.*)$').0
-            $rows = ($rows | append {line: ($entry.index + 1), section: $section, key: $pair.key, value: $pair.value})
+            let value = ($pair.value | str replace --regex '\s+[#;].*$' '')
+            $rows = ($rows | append {line: ($entry.index + 1), section: $section, key: $pair.key, value: $value})
         }
     }
     $rows
@@ -109,12 +111,7 @@ export def setup [config: string, top: string]: nothing -> record {
     let declared = ($rows | where section == null and key == "StylesPath").0?.value?
     let styles = if ($declared | is-empty) { null } else { real ($directory | path join $declared) }
     let terms = if $styles == null { null } else { $styles | path join Terms }
-    let marker_path = if $terms == null { null } else { $terms | path join $MARKER }
-    let marker = if $marker_path != null and ($marker_path | path type) == "file" {
-        try { open --raw $marker_path | from json } catch { null }
-    } else {
-        null
-    }
+    let marker = (marker-of $terms)
     let packaged = ($rows | where section == null and key == "Packages" | each {|row| styles-of $row.value } | flatten
         | any {|package| ($package | path basename | str replace --regex '\.zip$' '') == "Terms" })
     let state = if $marker != null {
@@ -135,6 +132,21 @@ export def setup [config: string, top: string]: nothing -> record {
         marker: $marker
         state: $state
     }
+}
+
+# The vale-sync marker in the Terms directory `terms`, or null when it has none, which makes it
+# the team's own style.
+export def marker-of [terms: oneof<string, nothing>]: nothing -> oneof<record, nothing> {
+    if $terms == null { return null }
+    let path = ($terms | path join $MARKER)
+    if ($path | path type) != "file" { return null }
+    let marker = (try { open --raw $path | from json } catch { null })
+    if ($marker | describe | str starts-with "record") { $marker } else { null }
+}
+
+# Whether a section of the config names the Terms style in its BasedOnStyles.
+export def applies-terms [setup: record]: nothing -> bool {
+    $setup.rows | where key == "BasedOnStyles" | any {|row| "Terms" in (styles-of $row.value) }
 }
 
 # The error for a Vale setup whose own style or package is named Terms.
@@ -158,7 +170,8 @@ export def rule-files [terms: string]: nothing -> list<string> {
 }
 
 # The changes the config needs so that every section that names styles applies Terms, and the
-# sections that opt files out with an empty BasedOnStyles. `resolved` is `vale ls-config`'s
+# sections that opt files out with an empty BasedOnStyles. Vale joins the styles of a section's
+# repeated BasedOnStyles keys, so a section that lacks Terms gets it on its last one. `resolved` is `vale ls-config`'s
 # output, which includes the sections of packages. Each change has section, key, from, to, and
 # line: the line it replaces, the section header it follows when from is null, or null to append
 # a section.
@@ -166,8 +179,13 @@ export def config-changes [setup: record, resolved: record]: nothing -> record {
     let rows = $setup.rows
     let headers = ($rows | where key == null)
     let declared = ($rows | where key == "BasedOnStyles" and section != null)
-    let opted_out = ($declared | where {|row| styles-of $row.value | is-empty } | each {|row| $row.section })
-    let edits = ($declared | where {|row| (styles-of $row.value | is-not-empty) and "Terms" not-in (styles-of $row.value) } | each {|row|
+    let sections = ($declared | each {|row| $row.section } | uniq | each {|section|
+        let lines = ($declared | where section == $section)
+        {section: $section, styles: ($lines | each {|row| styles-of $row.value } | flatten), last: ($lines | last)}
+    })
+    let opted_out = ($sections | where {|section| $section.styles | is-empty } | each {|section| $section.section })
+    let edits = ($sections | where {|section| ($section.styles | is-not-empty) and "Terms" not-in $section.styles } | each {|section|
+        let row = $section.last
         {section: $row.section, key: "BasedOnStyles", from: $row.value, to: ((styles-of $row.value) | append Terms | str join ", "), line: $row.line}
     })
     let resolved_sections = ($resolved.SBaseStyles? | default {} | transpose section styles
@@ -179,15 +197,16 @@ export def config-changes [setup: record, resolved: record]: nothing -> record {
     {changes: ($edits | append $added), opted_out: $opted_out}
 }
 
-# The config's text with `changes` made, and `StylesPath = styles_path` added at the top when
-# `styles_path` isn't null.
+# The config's text with `changes` made, keeping each changed line's inline comment and the
+# text's line endings, and `StylesPath = styles_path` added at the top when `styles_path` isn't
+# null.
 export def apply-changes [text: string, changes: table, styles_path: oneof<string, nothing>]: nothing -> string {
     mut lines = ($text | lines)
     let replaced = ($changes | where from != null)
     for change in $replaced {
         let index = $change.line - 1
         let line = ($lines | skip $index | first)
-        $lines = ($lines | update $index ($line | str replace --regex '=.*$' $"= ($change.to)"))
+        $lines = ($lines | update $index ($line | str replace --regex '=\s*.*?(\s+[#;].*)?$' $"= ($change.to)${1}"))
     }
     # Insert from the bottom up, so each insertion leaves the earlier line numbers as they were.
     for change in ($changes | where from == null and line != null | sort-by line --reverse) {
@@ -199,7 +218,8 @@ export def apply-changes [text: string, changes: table, styles_path: oneof<strin
     if $styles_path != null {
         $lines = ($lines | prepend [$"StylesPath = ($styles_path)" ""])
     }
-    ($lines | str join "\n") + "\n"
+    let newline = if ($text | str contains "\r\n") { "\r\n" } else { "\n" }
+    ($lines | str join $newline) + $newline
 }
 
 # The entries of a TBX term base that apply to `collection`, or every entry when it is null:
@@ -258,6 +278,16 @@ def term-index [entries: table]: nothing -> table {
     } | flatten
 }
 
+# The approved terms of `index` that a pattern matching `term` matches: by case when `exact`, as
+# Vale matches a rule without `ignorecase: true` and a vocabulary entry, and otherwise in any case.
+def approved-matches [index: table, term: string, exact: bool]: nothing -> table {
+    if $exact {
+        $index | where role == approved and term == $term
+    } else {
+        $index | where role == approved and lower == ($term | str lowercase)
+    }
+}
+
 def term-base [entry: record, avoid: oneof<string, nothing>]: nothing -> record {
     {term_id: $entry.term_id, use: $entry.label, avoid: $avoid}
 }
@@ -267,8 +297,8 @@ export const DECIDE = "A person decides which is right: change your rule, or cha
 
 # What one literal pair of a team rule, which flags `avoid` and suggests `use`, has to do with the
 # term base: a contradicting_rule or duplicate_rule finding, `proposable` when no entry names
-# either term, or null.
-def compare-pair [index: table, rule: string, file: string, line: oneof<int, nothing>, avoid: string, use: string]: nothing -> oneof<record, string, nothing> {
+# either term, or null. `exact` is whether the rule matches `avoid` by case.
+def compare-pair [index: table, rule: string, file: string, line: oneof<int, nothing>, avoid: string, use: string, exact: bool]: nothing -> oneof<record, string, nothing> {
     let at = if $line == null { $"($rule) \(($file))" } else { $"($rule) \(($file):($line))" }
     let base = {rule: $rule, file: $file, line: $line, theirs: {avoid: $avoid, use: $use}}
     if ($avoid | str lowercase) == ($use | str lowercase) {
@@ -281,7 +311,7 @@ def compare-pair [index: table, rule: string, file: string, line: oneof<int, not
         return ($base | merge {code: contradicting_rule, blocks: true, term_base: (term-base $approved.entry null)
             message: $"($at) says write '($use)', and the entry ($approved.entry.term_id) says write '($approved.term)'. ($DECIDE)"})
     }
-    let flagged = ($index | where lower == ($avoid | str lowercase) and role == approved).0?
+    let flagged = (approved-matches $index $avoid $exact).0?
     if $flagged != null {
         return ($base | merge {code: contradicting_rule, blocks: true, term_base: (term-base $flagged.entry null)
             message: $"($at) says use '($use)' instead of '($avoid)', and the entry ($flagged.entry.term_id) approves '($flagged.term)'. ($DECIDE)"})
@@ -300,11 +330,12 @@ def compare-pair [index: table, rule: string, file: string, line: oneof<int, not
 }
 
 # The findings of one existence rule's literal `token`: contradicting_rule when it flags a term an
-# entry approves, duplicate_rule when an entry avoids it too, else null.
-def compare-token [index: table, rule: string, file: string, line: oneof<int, nothing>, token: string]: nothing -> oneof<record, nothing> {
+# entry approves, duplicate_rule when an entry avoids it too, else null. `exact` is whether the
+# rule matches `token` by case.
+def compare-token [index: table, rule: string, file: string, line: oneof<int, nothing>, token: string, exact: bool]: nothing -> oneof<record, nothing> {
     let at = if $line == null { $"($rule) \(($file))" } else { $"($rule) \(($file):($line))" }
     let base = {rule: $rule, file: $file, line: $line, theirs: {avoid: $token, use: null}}
-    let approved = ($index | where lower == ($token | str lowercase) and role == approved).0?
+    let approved = (approved-matches $index $token $exact).0?
     if $approved != null {
         return ($base | merge {code: contradicting_rule, blocks: true, term_base: (term-base $approved.entry null)
             message: $"($at) flags '($token)', and the entry ($approved.entry.term_id) approves '($approved.term)'. ($DECIDE)"})
@@ -338,6 +369,7 @@ export def overlaps [entries: table, styles: string, names: list<string>, vocabu
             if ($rule | describe | str starts-with "record") == false { continue }
             let id = $"($name).($path | path parse | $in.stem)"
             let file = (relative $top $path)
+            let exact = ($rule.ignorecase? != true)
             let pairs = if $rule.extends? == "substitution" and ($rule.swap? | describe | str starts-with "record") {
                 $rule.swap | transpose avoid use | each {|pair| {avoid: $pair.avoid, use: ($pair.use | into string)} }
             } else if $rule.extends? == "existence" and ($rule.tokens? | describe | str starts-with "list") {
@@ -354,7 +386,7 @@ export def overlaps [entries: table, styles: string, names: list<string>, vocabu
                     continue
                 }
                 let line = (line-of $text $pair.avoid)
-                let found = if $use == null { compare-token $index $id $file $line $avoid } else { compare-pair $index $id $file $line $avoid $use }
+                let found = if $use == null { compare-token $index $id $file $line $avoid $exact } else { compare-pair $index $id $file $line $avoid $use $exact }
                 if $found == "proposable" {
                     $proposable += 1
                 } else if $found != null {
@@ -388,7 +420,7 @@ export def overlaps [entries: table, styles: string, names: list<string>, vocabu
                             message: $"($at) accepts '($term)', and the entry ($approved.entry.term_id) writes '($approved.term)', so Vale.Terms and Terms.Casing give different answers. Change that line to '($approved.term)', or propose the change with `promptless-terms propose`."}))
                     }
                 } else {
-                    let approved = ($index | where lower == $lower and role == approved).0?
+                    let approved = (approved-matches $index $term true).0?
                     if $approved != null {
                         $conflicts = ($conflicts | append ($base | merge {code: contradicting_rule, blocks: true, term_base: (term-base $approved.entry null)
                             message: $"'($term)' is in ($at), so Vale.Avoid flags it, and the entry ($approved.entry.term_id) approves '($approved.term)'. ($DECIDE)"}))
