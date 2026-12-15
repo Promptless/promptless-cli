@@ -58,7 +58,7 @@ interface Plan {
   config_changes: unknown[]
   tracked_by_git: boolean
   conflicts: { code: string; blocks: boolean; file: string; line: number; message: string }[]
-  warnings: { code: string; message: string }[]
+  warnings: { code: string; message: string; next: string | null }[]
   blocked: boolean
   applied?: boolean
 }
@@ -341,7 +341,7 @@ describe('promptless-terms vale-sync', () => {
     const fromSdk = await plan(join(repo, 'sdk'))
     const named = await plan(repo, '--config', 'sdk/.vale.ini')
 
-    const others = (found: Plan) => (found.warnings as { code: string; next: string | null }[]).find((warning) => warning.code === 'several_vale_configs')
+    const others = (found: Plan) => found.warnings.find((warning) => warning.code === 'several_vale_configs')
     assert.deepEqual(
       [fromTop, fromSdk, named].map((found) => [(found as unknown as { config: string }).config, others(found)?.next]),
       [
