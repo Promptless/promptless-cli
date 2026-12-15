@@ -120,8 +120,8 @@ def detect [text: string]: nothing -> string {
 # the Terms style `vale-sync` writes, Vale runs with that config and lint keeps the Terms alerts;
 # otherwise Vale applies the Terms style alone. Returns one row per alert: file, line, column,
 # severity, check, message, and match. Notes on what was checked and what to do next go to
-# stderr. Vale and manni come from PROMPTLESS_VALE and PROMPTLESS_MANNI, else from PATH; the
-# promptless-terms command sets both, downloading each on first use.
+# stderr. Vale and manni come from PROMPTLESS_VALE and PROMPTLESS_MANNI, else from PATH; run as
+# the promptless-terms command, lint finds or downloads each once it needs it.
 export def lint [
     ...paths: string                       # Files to check whole, instead of --base
     --base: oneof<string, nothing>         # Check the files changed since the merge base of this ref and HEAD, and the uncommitted ones

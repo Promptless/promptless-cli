@@ -6,36 +6,31 @@ import { LIST_HELP, TERMS_HELP } from './help'
 import { mayBeErrorReport, nuDirectory, nushellParseFailure, parseTermsArgs } from './launcher'
 
 describe('parseTermsArgs', () => {
-  it('runs a known subcommand with its arguments, reading stdin only for propose and revise and finding Vale and manni only for lint and vale-sync', () => {
+  it('runs a known subcommand with its arguments, reading stdin only for propose and revise', () => {
     assert.deepEqual(parseTermsArgs(['list', '--status', 'proposed']), {
       kind: 'run',
       argv: ['list', '--status', 'proposed'],
       readsStdin: false,
-      needsVale: false,
     })
     assert.deepEqual(parseTermsArgs(['propose', '--dry-run']), {
       kind: 'run',
       argv: ['propose', '--dry-run'],
       readsStdin: true,
-      needsVale: false,
     })
     assert.deepEqual(parseTermsArgs(['lint', '--base', 'main']), {
       kind: 'run',
       argv: ['lint', '--base', 'main'],
       readsStdin: false,
-      needsVale: true,
     })
     assert.deepEqual(parseTermsArgs(['vale-sync', '--yes']), {
       kind: 'run',
       argv: ['vale-sync', '--yes'],
       readsStdin: false,
-      needsVale: true,
     })
     assert.deepEqual(parseTermsArgs(['revise', 'api-key']), {
       kind: 'run',
       argv: ['revise', 'api-key'],
       readsStdin: true,
-      needsVale: false,
     })
   })
 

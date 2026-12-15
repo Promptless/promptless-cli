@@ -99,8 +99,10 @@ def choose-collection [given: oneof<string, nothing>, repo: oneof<string, nothin
     ($tbx | lint tbx-collections | where {|name| ($name | str lowercase) == ($named | str lowercase) }).0? | default $named
 }
 
-# The binary to run for `tool`: the value of the environment variable `variable`, else the tool
-# on PATH.
+# The binary to run for `tool`: the value of the environment variable `variable`; else the one
+# the resolver command in PROMPTLESS_TERMS_RESOLVER finds, downloading or installing it on first
+# use, when the promptless-terms launcher set that variable; else the tool on PATH. A failure
+# raises `code`. A run finds each tool once, when it first needs it, and passes the binary on.
 def tool [tool: string, variable: string, code: string]: nothing -> string {
     let named = ($env | transpose name value | where name == $variable).0?.value?
     if ($named | is-not-empty) {
@@ -108,6 +110,16 @@ def tool [tool: string, variable: string, code: string]: nothing -> string {
             error make {msg: $"($code): ($variable) names ($named), which is not a program promptless-terms can run."}
         }
         return $named
+    }
+    let resolver = ($env.PROMPTLESS_TERMS_RESOLVER? | default "")
+    if ($resolver | is-not-empty) {
+        # The resolver prints one JSON line, {path} or {error}, and its progress goes to stderr as it runs.
+        let command = ($resolver | from json)
+        let found = try { ^($command | first) ...($command | skip 1) $tool | from json } catch {|error|
+            error make {msg: $"($code): promptless-terms could not look for ($tool): ($error.msg)"}
+        }
+        if $found.path? == null { error make {msg: $"($code): ($found.error)"} }
+        return $found.path
     }
     if (which $tool | is-empty) {
         error make {msg: $"($code): promptless-terms needs ($tool). Run it as the promptless-terms command, which downloads it, or put ($tool) on PATH, or set ($variable)."}
@@ -137,9 +149,9 @@ def no-rules [collection: oneof<string, nothing>]: nothing -> string {
     }
 }
 
-# Render `tbx` into the Terms style under `work`/styles with manni, keeping the entries for
-# `collection`. Returns the Terms directory, or null when no entry applies.
-def render [tbx: string, collection: oneof<string, nothing>, work: string]: nothing -> oneof<string, nothing> {
+# Render `tbx` into the Terms style under `work`/styles with the manni binary `manni`, keeping the
+# entries for `collection`. Returns the Terms directory, or null when no entry applies.
+def render [tbx: string, collection: oneof<string, nothing>, work: string, manni: string]: nothing -> oneof<string, nothing> {
     let term_base = ($work | path join terminology.tbx)
     let styles = ($work | path join styles)
     let scratch = ($work | path join manni)
@@ -148,7 +160,6 @@ def render [tbx: string, collection: oneof<string, nothing>, work: string]: noth
     $tbx | save $term_base
     # An empty config, so no manni.config.yaml around the user changes the rules.
     "term: {}\n" | save ($scratch | path join manni.config.yaml)
-    let manni = (tool manni PROMPTLESS_MANNI manni_unavailable)
     let subset = if $collection == null { [] } else { [--project-subset $collection] }
     let rendered = do {
         cd $scratch
@@ -165,11 +176,10 @@ def render [tbx: string, collection: oneof<string, nothing>, work: string]: noth
     if (valeconf rule-files $terms | is-empty) { null } else { $terms }
 }
 
-# Run Vale from `cwd` with `config` alone on `files`, and return its JSON output. Vale reads no
-# VALE_* setting and no global config. `shown` names the team's config in a failure, or is null
-# for lint's own.
-def run-vale [config: string, cwd: string, files: list<string>, home: string, shown: oneof<string, nothing>]: nothing -> record {
-    let vale = (tool vale PROMPTLESS_VALE vale_unavailable)
+# Run the Vale binary `vale` from `cwd` with `config` alone on `files`, and return its JSON
+# output. Vale reads no VALE_* setting and no global config. `shown` names the team's config in a
+# failure, or is null for lint's own.
+def run-vale [vale: string, config: string, cwd: string, files: list<string>, home: string, shown: oneof<string, nothing>]: nothing -> record {
     mkdir $home
     let checked = do {
         cd $cwd
@@ -336,13 +346,14 @@ export def lint-run [
 # render, and the plan gains the terms_style_stale warning. Returns {output, plan}, or null when
 # no entry applies to `collection`.
 def check [files: list<string>, targets: record, tbx: string, collection: oneof<string, nothing>, setup: oneof<record, nothing>, plan: record, work: string]: nothing -> oneof<record, nothing> {
-    let fresh = (render $tbx $collection $work)
+    let fresh = (render $tbx $collection $work (tool manni PROMPTLESS_MANNI manni_unavailable))
     if $fresh == null { return null }
+    let vale = (tool vale PROMPTLESS_VALE vale_unavailable)
     let home = ($work | path join home)
     if $plan.mode == "standalone" {
         let config = ($work | path join vale.ini)
         lint vale-config ($fresh | path dirname) | save $config
-        return {output: (run-vale $config $targets.cwd $files $home null), plan: $plan}
+        return {output: (run-vale $vale $config $targets.cwd $files $home null), plan: $plan}
     }
     let current = (valeconf digest $fresh) == (valeconf digest $setup.terms)
     let config = if $current { $setup.config } else {
@@ -359,7 +370,7 @@ def check [files: list<string>, targets: record, tbx: string, collection: oneof<
     # Vale matches a section's glob against the path it is given, so the files are named from the
     # config's directory, where the team runs vale, and mapped back to lint's paths afterward.
     let named = ($files | each {|file| {file: $file, vale: (valeconf relative $setup.directory ($targets.cwd | path join $file))} })
-    let output = (run-vale $config $setup.directory $named.vale $home $setup.shown
+    let output = (run-vale $vale $config $setup.directory $named.vale $home $setup.shown
         | transpose vale found
         | each {|group| {($named | where vale == $group.vale).0.file: $group.found} }
         | reduce --fold {} {|group, all| $all | merge $group })
@@ -446,9 +457,10 @@ export def vale-sync [
     }
     let chosen = (choose-collection $collection $top $tbx)
     let entries = ($tbx | valeconf tbx-entries $chosen)
+    let manni = (tool manni PROMPTLESS_MANNI manni_unavailable)
     let work = (mktemp --directory --tmpdir "promptless-terms-vale-sync.XXXXXX")
     let result = try {
-        sync-plan $setup $resolved $styles $styles_path $terms $tbx $chosen $entries $top $work $allow_conflicts
+        sync-plan $setup $resolved $styles $styles_path $terms $tbx $chosen $entries $top $work $allow_conflicts $manni
     } catch {|error|
         rm --recursive --force $work
         error make {msg: $error.msg}
@@ -475,7 +487,7 @@ export def vale-sync [
         rm --recursive --force $work
         return ($plan | insert applied false)
     }
-    write-style $terms $plan.would_remove $result $setup ($plan.config_changes | where key == BasedOnStyles) $styles_path $top $work
+    write-style $terms $plan.would_remove $result $setup ($plan.config_changes | where key == BasedOnStyles) $styles_path $top $work $manni
     rm --recursive --force $work
     $plan | insert applied true
 }
@@ -484,7 +496,8 @@ export def vale-sync [
 # that a failure leaves the Terms directory and the config as they were. The new directory is
 # built beside `terms`, from a copy of it without the files in `remove` (paths from the top of the
 # repository), and then takes its place. Replaces only a directory vale-sync marked as its own.
-def write-style [terms: string, remove: list<string>, result: record, setup: record, changes: table, styles_path: oneof<string, nothing>, top: string, work: string]: nothing -> nothing {
+# The marker records the version of `manni`, the binary that rendered the style.
+def write-style [terms: string, remove: list<string>, result: record, setup: record, changes: table, styles_path: oneof<string, nothing>, top: string, work: string, manni: string]: nothing -> nothing {
     let styles = ($terms | path dirname)
     let suffix = (random chars --length 8)
     let staging = ($styles | path join $".Terms.promptless-terms-new-($suffix)")
@@ -504,8 +517,8 @@ def write-style [terms: string, remove: list<string>, result: record, setup: rec
         if ($terms | path exists) { cp --recursive $terms $staging } else { mkdir $staging }
         for file in $remove { rm --force ($staging | path join ($file | path basename)) }
         for file in (valeconf rule-files $result.fresh) { cp --force ($result.fresh | path join $file) ($staging | path join $file) }
-        let manni = (^(tool manni PROMPTLESS_MANNI manni_unavailable) --version | complete | $in.stdout | str trim)
-        {generated_by: "promptless-terms vale-sync", manni: $manni} | merge $result.marker | to json --indent 2 | save --force ($staging | path join $valeconf.MARKER)
+        let version = (^$manni --version | complete | $in.stdout | str trim)
+        {generated_by: "promptless-terms vale-sync", manni: $version} | merge $result.marker | to json --indent 2 | save --force ($staging | path join $valeconf.MARKER)
         if ($changes | is-not-empty) or $styles_path != null {
             valeconf apply-changes $setup.text $changes $styles_path | save --force $config_staging
         }
@@ -527,9 +540,9 @@ def write-style [terms: string, remove: list<string>, result: record, setup: rec
     rm --recursive --force $backup
 }
 
-# The plan of a sync: render the term base into `work`, compare it with the Terms directory
-# `terms`, the config, and the team's rules, and return {plan, fresh, marker}, or null when no
-# entry applies to `collection`. vale-sync adds the generator and manni's version to `marker` when
+# The plan of a sync: render the term base into `work` with the manni binary `manni`, compare it
+# with the Terms directory `terms`, the config, and the team's rules, and return {plan, fresh,
+# marker}, or null when no entry applies to `collection`. vale-sync adds the generator and manni's version to `marker` when
 # it writes.
 def sync-plan [
     setup: record
@@ -543,8 +556,9 @@ def sync-plan [
     top: string
     work: string
     allow_conflicts: bool
+    manni: string
 ]: nothing -> oneof<record, nothing> {
-    let fresh = (render $tbx $collection $work)
+    let fresh = (render $tbx $collection $work $manni)
     if $fresh == null { return null }
     let rules = (valeconf rule-files $fresh)
     let fresh_digest = (valeconf digest $fresh)

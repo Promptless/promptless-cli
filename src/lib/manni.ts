@@ -1,4 +1,5 @@
-// Finds the manni that `promptless-terms lint` renders the term base into Vale rules with:
+// Finds the manni that `promptless-terms lint` and `vale-sync` render the term base into Vale
+// rules with, which the nushell script asks for through resolve-tool once a run needs it:
 // PROMPTLESS_MANNI, `manni` on PATH when it is new enough, or the pinned release, installed once
 // into the cache with `npm ci` from the lockfile in the package's manni/ directory. npm checks
 // each package it installs against the integrity hash that lockfile records.

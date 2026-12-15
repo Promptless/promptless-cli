@@ -1,20 +1,17 @@
 #!/usr/bin/env node
 // The promptless-terms launcher. It answers --help and module-path itself, then runs the
 // nushell CLI script in the package's nu/ directory with the subcommand and its arguments,
-// passing stdin, stdout, stderr, and the exit code through. For lint and vale-sync, it first finds
-// or downloads Vale and manni and names them to the script in PROMPTLESS_VALE and
-// PROMPTLESS_MANNI. An argument error nushell reports itself becomes a bad_arguments line and
-// exit 2. A nushell that can't parse the package's own scripts gets a nu_unavailable line after
-// its report.
+// passing stdin, stdout, stderr, and the exit code through. It names the resolve-tool command to
+// the script in PROMPTLESS_TERMS_RESOLVER, so lint and vale-sync find Vale and manni, downloading
+// or installing each, only once a run needs it. An argument error nushell reports itself becomes
+// a bad_arguments line and exit 2. A nushell that can't parse the package's own scripts gets a
+// nu_unavailable line after its report.
 
 import { spawn } from 'node:child_process'
 
 import { formatErrorLine } from '../lib/errors'
-import type { ErrorCode } from '../lib/errors'
-import { ManniUnavailableError, resolveManni } from '../lib/manni'
 import { NuUnavailableError, resolveNu } from '../lib/nu'
-import { ValeUnavailableError, resolveVale } from '../lib/vale'
-import { mayBeErrorReport, nuDirectory, nushellParseFailure, parseTermsArgs } from './launcher'
+import { mayBeErrorReport, nuDirectory, nushellParseFailure, parseTermsArgs, resolverCommand } from './launcher'
 
 async function main(): Promise<void> {
   const parsed = parseTermsArgs(process.argv.slice(2))
@@ -31,41 +28,22 @@ async function main(): Promise<void> {
     process.exit(0)
   }
 
-  const unavailable = (code: ErrorCode, err: Error): never => {
-    process.stderr.write(`${formatErrorLine({ code, message: err.message })}\n`)
-    process.exit(1)
-  }
-  const downloading = (tool: string) => (version: string) =>
-    process.stderr.write(`promptless-terms: downloading ${tool} ${version} (first run only)\n`)
   let nu: string
   try {
-    nu = await resolveNu({ onDownload: downloading('nushell') })
+    nu = await resolveNu({
+      onDownload: (version) => process.stderr.write(`promptless-terms: downloading nushell ${version} (first run only)\n`),
+    })
   } catch (err) {
     if (!(err instanceof NuUnavailableError)) throw err
-    return unavailable('nu_unavailable', err)
+    process.stderr.write(`${formatErrorLine({ code: 'nu_unavailable', message: err.message })}\n`)
+    process.exit(1)
   }
-  const env = { ...process.env }
-  if (parsed.needsVale) {
-    try {
-      env.PROMPTLESS_VALE = await resolveVale({ onDownload: downloading('Vale') })
-    } catch (err) {
-      if (!(err instanceof ValeUnavailableError)) throw err
-      return unavailable('vale_unavailable', err)
-    }
-    try {
-      env.PROMPTLESS_MANNI = resolveManni({
-        onInstall: (version) => process.stderr.write(`promptless-terms: installing manni ${version} with npm (first run only)\n`),
-      })
-    } catch (err) {
-      if (!(err instanceof ManniUnavailableError)) throw err
-      return unavailable('manni_unavailable', err)
-    }
-  }
+  const env = { ...process.env, PROMPTLESS_TERMS_RESOLVER: JSON.stringify(resolverCommand()) }
   const script = `${nuDirectory()}promptless-terms-cli.nu`
   // stderr is held while it could be the start of nushell's own error report, so that an argument
   // error nushell reports itself becomes the same bad_arguments line and exit 2 as the launcher's
-  // own. Anything else, such as lint's notes or a question vale-sync asks, passes through as
-  // nushell writes it.
+  // own. Anything else, such as lint's notes, resolve-tool's first-run progress, or a question
+  // vale-sync asks, passes through as nushell writes it.
   const child = spawn(nu, ['--no-config-file', ...(parsed.readsStdin ? ['--stdin'] : []), script, ...parsed.argv], {
     stdio: ['inherit', 'inherit', 'pipe'],
     env,

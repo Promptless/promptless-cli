@@ -4,11 +4,12 @@
 
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
-import { existsSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdtempSync, readFileSync, readdirSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { after, before, describe, it } from 'node:test'
 
+import { ERROR_LINE_PREFIX } from '../lib/errors'
 import { resolveNu } from '../lib/nu'
 import { nuDirectory } from './launcher'
 import {
@@ -139,20 +140,23 @@ describe('promptless-terms lint', () => {
     )
   })
 
-  it('exits 0 with a note and runs neither tool when the term base has no approved entries, or no file changed', async () => {
+  it('looks for neither tool when the term base has no approved entries, no file changed, or the arguments are wrong', async () => {
     const repo = docsRepository('git@github.com:acme/docs.git')
-    const missing = { PROMPTLESS_VALE: '/nonexistent/vale', PROMPTLESS_MANNI: '/nonexistent/manni' }
+    const { env, cache } = api.withoutTools()
     api.termBase = tbx()
-    const empty = await run(['--base', 'main'], repo, missing)
+    const empty = await run(['--base', 'main'], repo, env)
     api.termBase = TERM_BASE
+    const usage = await run([], repo, env)
     git(repo, 'add', '.')
     git(repo, 'commit', '--quiet', '-m', 'Commit the rest')
-    const unchanged = await run(['--base', 'HEAD'], repo, missing)
+    const unchanged = await run(['--base', 'HEAD'], repo, env)
 
     assert.deepEqual([empty.code, empty.stdout], [0, ''])
     assert.match(empty.stderr, /no approved entries/)
     assert.deepEqual([unchanged.code, unchanged.stdout], [0, ''])
     assert.match(unchanged.stderr, /no changed files/)
+    assert.deepEqual([usage.code, errorCode(usage.stderr)], [2, 'bad_arguments'])
+    assert.deepEqual(readdirSync(cache), [])
   })
 
   it('reports each failure as its error line and exit code', async () => {
@@ -168,6 +172,7 @@ describe('promptless-terms lint', () => {
       run(['--base', 'main', '--format', 'github'], repo),
       run(['--base', 'main', '--bogus'], repo),
       run(['--base', 'main'], repo, { PROMPTLESS_VALE: '/nonexistent/vale' }),
+      run(['--base', 'main'], repo, api.withoutTools().env),
       run(['--base', 'main'], repo, { FAKE_SIGNED_OUT: '1' }),
     ])
 
@@ -183,9 +188,13 @@ describe('promptless-terms lint', () => {
         [2, 'bad_arguments'],
         [2, 'bad_arguments'],
         [1, 'vale_unavailable'],
+        [1, 'manni_unavailable'],
         [1, 'not_logged_in'],
       ],
     )
+    for (const result of results) {
+      assert.equal(result.stderr.split('\n').filter((line) => line.startsWith(`${ERROR_LINE_PREFIX} `)).length, 1, result.stderr)
+    }
   })
 })
 

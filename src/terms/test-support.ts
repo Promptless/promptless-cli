@@ -2,7 +2,8 @@
 // temporary Git repositories, a local fake of the Promptless API that serves the term base, a
 // fake `promptless` on PATH that prints its credential, and a way to run the launcher, with
 // pipes or in a pseudo-terminal. Vale and manni are real: the launcher uses them from PATH, or
-// downloads them into a cache the suite shares, as it does on first use.
+// downloads them into a cache the suite shares, as it does on first use. A run can also go
+// without them, to show when it looks for them.
 
 import assert from 'node:assert/strict'
 import { execFileSync, spawn } from 'node:child_process'
@@ -168,6 +169,8 @@ export class FakePromptless {
   private baseUrl = ''
   private bin = ''
   private cache = ''
+  private nu = ''
+  private stubs = ''
   private server = createServer((req, res) => {
     req.resume()
     req.on('end', () => {
@@ -208,10 +211,29 @@ echo "{\\"token\\":\\"sk-pl-good\\",\\"api_base_url\\":\\"$FAKE_API\\",\\"org_id
 `,
     )
     chmodSync(join(this.bin, 'promptless'), 0o755)
+    // Stand-ins for a vale and a manni too old to use and an npm that can't install.
+    this.stubs = mkdtempSync(join(tmpdir(), 'promptless-stubs-'))
+    for (const name of ['vale', 'manni', 'npm']) {
+      writeFileSync(join(this.stubs, name), '#!/bin/sh\nexit 1\n')
+      chmodSync(join(this.stubs, name), 0o755)
+    }
     const env = { ...process.env, XDG_CACHE_HOME: this.cache }
-    await resolveNu({ env })
+    this.nu = await resolveNu({ env })
     await resolveVale({ env })
     resolveManni({ env })
+  }
+
+  /**
+   * The environment of a run on a machine with nushell but no usable Vale, manni, or npm, and the
+   * empty cache directory it uses: finding manni fails, and finding either tool writes into the
+   * cache.
+   */
+  withoutTools(): { env: NodeJS.ProcessEnv; cache: string } {
+    const cache = mkdtempSync(join(tmpdir(), 'promptless-empty-cache-'))
+    return {
+      cache,
+      env: { PATH: [this.stubs, this.bin, process.env.PATH ?? ''].join(delimiter), XDG_CACHE_HOME: cache, PROMPTLESS_NU: this.nu },
+    }
   }
 
   stop(): void {

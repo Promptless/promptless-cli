@@ -1,6 +1,7 @@
-// Finds the Vale binary that `promptless-terms lint` checks files with: PROMPTLESS_VALE, `vale` on
-// PATH when it is new enough, or the pinned release, downloaded once into the cache and checked
-// against the SHA-256 the Vale release publishes for it.
+// Finds the Vale binary that `promptless-terms lint` and `vale-sync` run, which the nushell script
+// asks for through resolve-tool once a run needs it: PROMPTLESS_VALE, `vale` on PATH when it is
+// new enough, or the pinned release, downloaded once into the cache and checked against the
+// SHA-256 the Vale release publishes for it.
 
 import { existsSync } from 'node:fs'
 import { join } from 'node:path'

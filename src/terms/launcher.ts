@@ -1,5 +1,5 @@
-// What the promptless-terms launcher does with its arguments, and where the package keeps its
-// nushell module.
+// What the promptless-terms launcher does with its arguments, where the package keeps its
+// nushell module, and how the nushell script calls back for Vale and manni.
 
 import { existsSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
@@ -9,7 +9,7 @@ import { TERMS_HELP, TERMS_SUBCOMMANDS } from './help'
 export type ParsedTermsArgs =
   | { kind: 'help'; text: string }
   | { kind: 'module-path' }
-  | { kind: 'run'; argv: string[]; readsStdin: boolean; needsVale: boolean }
+  | { kind: 'run'; argv: string[]; readsStdin: boolean }
   | { kind: 'usage_error'; message: string; help: string }
 
 /** Parse the arguments of promptless-terms. */
@@ -27,12 +27,7 @@ export function parseTermsArgs(argv: string[]): ParsedTermsArgs {
       ? { kind: 'module-path' }
       : { kind: 'usage_error', message: `unknown option ${argv[1]}`, help: known.help }
   }
-  return {
-    kind: 'run',
-    argv,
-    readsStdin: subcommand === 'propose' || subcommand === 'revise',
-    needsVale: subcommand === 'lint' || subcommand === 'vale-sync',
-  }
+  return { kind: 'run', argv, readsStdin: subcommand === 'propose' || subcommand === 'revise' }
 }
 
 /** The package's nu/ directory: beside dist/ when installed, and at the repository root in development. */
@@ -42,6 +37,19 @@ export function nuDirectory(): string {
     if (existsSync(`${candidate}promptless-terms.nu`)) return candidate
   }
   throw new Error('the promptless-terms nushell module is missing from the package')
+}
+
+/**
+ * The command, as argv, that finds one tool the nushell script runs: given `vale` or `manni`, it
+ * prints `{"path": ...}`, or `{"error": ...}` with the reason there is none, as one JSON line on
+ * stdout, and progress such as a first-run download on stderr. It runs resolve-tool beside this
+ * module: dist/resolve-tool.js when installed, or src/terms/resolve-tool.ts through the loader
+ * this process runs with in development.
+ */
+export function resolverCommand(): string[] {
+  const development = fileURLToPath(import.meta.url).endsWith('.ts')
+  const entry = fileURLToPath(new URL(development ? './resolve-tool.ts' : './resolve-tool.js', import.meta.url))
+  return [process.execPath, ...(development ? process.execArgv : []), entry]
 }
 
 /**
