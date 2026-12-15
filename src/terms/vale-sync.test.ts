@@ -58,7 +58,7 @@ interface Plan {
   config_changes: unknown[]
   tracked_by_git: boolean
   conflicts: { code: string; blocks: boolean; file: string; line: number; message: string }[]
-  warnings: { code: string }[]
+  warnings: { code: string; message: string }[]
   blocked: boolean
   applied?: boolean
 }
@@ -420,9 +420,10 @@ describe('promptless-terms vale-sync', () => {
     assert.equal(readFileSync(join(repo, '.vale.ini'), 'utf8'), `${CONFIG}\n[docs/*.md]\nBasedOnStyles = Acme\n`)
   })
 
-  it('asks on a terminal before it writes', async () => {
+  it('asks on a terminal before it writes, after every warning of the plan, and repeats none after', async () => {
     const declined = repository({ '.vale.ini': CONFIG, ...NO_CONFLICTS })
     const accepted = repository({ '.vale.ini': CONFIG, ...NO_CONFLICTS })
+    const planned = (await plan(accepted)).warnings
     const no = await api.runInTerminal(['vale-sync'], declined, [['[y/N]', 'n']])
     const yes = await api.runInTerminal(['vale-sync'], accepted, [['[y/N]', 'y']])
 
@@ -431,6 +432,13 @@ describe('promptless-terms vale-sync', () => {
     assert.deepEqual(changed(declined), [])
     assert.equal(yes.code, 0, yes.stdout)
     assert.ok(existsSync(join(accepted, 'styles/Terms/.promptless-terms.json')))
+    assert.deepEqual(
+      planned.map((warning) => [warning.code, yes.stdout.split(warning.message).length - 1, yes.stdout.indexOf(warning.message) < yes.stdout.indexOf('[y/N]')]),
+      [
+        ['section_opted_out', 1, true],
+        ['terms_style_tracked', 1, true],
+      ],
+    )
   })
 
   it('reports each failure as its error line and exit code', async () => {

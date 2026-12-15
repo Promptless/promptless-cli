@@ -197,7 +197,7 @@ def show-plan [plan: record]: nothing -> nothing {
         print ""
         print "vale-sync won't write while a rule of yours contradicts an entry. Change the rule or the entry, or pass --allow-conflicts to write anyway."
     }
-    for warning in ($plan.warnings | where code != "terms_style_tracked") {
+    for warning in $plan.warnings {
         print ""
         print $warning.message
     }
@@ -205,8 +205,9 @@ def show-plan [plan: record]: nothing -> nothing {
 }
 
 # Report a sync that ran: what it wrote, or why it wrote nothing, then each finding as a
-# `promptless-warning:` line.
-def report-sync [plan: record]: nothing -> nothing {
+# `promptless-warning:` line, unless --plan-shown says the person read them in the plan they
+# confirmed.
+def report-sync [plan: record, --plan-shown]: nothing -> nothing {
     let terms = ($plan.styles_path | path join Terms)
     if $plan.current {
         check note vale-sync $"($terms) matches the term base, and every section of ($plan.config) that names styles includes Terms. Nothing to write."
@@ -225,6 +226,7 @@ def report-sync [plan: record]: nothing -> nothing {
             check note vale-sync $"added Terms to BasedOnStyles in [($change.section)] of ($plan.config)."
         }
     }
+    if $plan_shown { return }
     for conflict in $plan.conflicts {
         warn vale-sync {code: $conflict.code, message: $conflict.message, next: (if $conflict.blocks { null } else { "promptless-terms vale-sync --dry-run" })}
     }
@@ -240,7 +242,7 @@ def sync-interactively [options: record]: nothing -> nothing {
             show-plan $plan
             ask $"Write these files and change ($plan.config)?"
         })
-    if $plan != null { report-sync $plan }
+    if $plan != null { report-sync $plan --plan-shown }
 }
 
 def "main vale-sync" [
