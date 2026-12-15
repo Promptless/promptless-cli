@@ -1,7 +1,7 @@
 import { defineConfig } from 'tsup'
 
 export default defineConfig({
-  entry: { cli: 'src/cli.ts', 'promptless-terms': 'src/terms/main.ts' },
+  entry: { cli: 'src/cli.ts', 'promptless-terms': 'src/terms/main.ts', 'resolve-tool': 'src/terms/resolve-tool.ts' },
   format: ['esm'],
   target: 'node22',
   outDir: 'dist',

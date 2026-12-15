@@ -3,7 +3,7 @@ import { existsSync } from 'node:fs'
 import { describe, it } from 'node:test'
 
 import { LIST_HELP, TERMS_HELP } from './help'
-import { nuDirectory, nushellParseFailure, parseTermsArgs } from './launcher'
+import { mayBeErrorReport, nuDirectory, nushellParseFailure, parseTermsArgs } from './launcher'
 
 describe('parseTermsArgs', () => {
   it('runs a known subcommand with its arguments, reading stdin only for propose and revise', () => {
@@ -12,8 +12,26 @@ describe('parseTermsArgs', () => {
       argv: ['list', '--status', 'proposed'],
       readsStdin: false,
     })
-    assert.deepEqual(parseTermsArgs(['propose', '--dry-run']), { kind: 'run', argv: ['propose', '--dry-run'], readsStdin: true })
-    assert.deepEqual(parseTermsArgs(['revise', 'api-key']), { kind: 'run', argv: ['revise', 'api-key'], readsStdin: true })
+    assert.deepEqual(parseTermsArgs(['propose', '--dry-run']), {
+      kind: 'run',
+      argv: ['propose', '--dry-run'],
+      readsStdin: true,
+    })
+    assert.deepEqual(parseTermsArgs(['lint', '--base', 'main']), {
+      kind: 'run',
+      argv: ['lint', '--base', 'main'],
+      readsStdin: false,
+    })
+    assert.deepEqual(parseTermsArgs(['vale-sync', '--yes']), {
+      kind: 'run',
+      argv: ['vale-sync', '--yes'],
+      readsStdin: false,
+    })
+    assert.deepEqual(parseTermsArgs(['revise', 'api-key']), {
+      kind: 'run',
+      argv: ['revise', 'api-key'],
+      readsStdin: true,
+    })
   })
 
   it('answers help itself', () => {
@@ -33,6 +51,17 @@ describe('nuDirectory', () => {
   it('finds the module and the CLI script', () => {
     assert.ok(existsSync(`${nuDirectory()}promptless-terms.nu`))
     assert.ok(existsSync(`${nuDirectory()}promptless-terms-cli.nu`))
+  })
+})
+
+describe('mayBeErrorReport', () => {
+  it("holds stderr only while it could be the start of nushell's error report", () => {
+    assert.equal(mayBeErrorReport(''), true)
+    assert.equal(mayBeErrorReport('Err'), true)
+    assert.equal(mayBeErrorReport('Error: nu::parser::unknown_flag'), true)
+    assert.equal(mayBeErrorReport('Error: \x1b[31mnu::parser::unknown_flag\x1b[0m'), true)
+    assert.equal(mayBeErrorReport('promptless-terms lint: checked 1 file'), false)
+    assert.equal(mayBeErrorReport('promptless-error: {"code":"not_logged_in"}'), false)
   })
 })
 

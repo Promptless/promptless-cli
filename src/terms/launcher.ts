@@ -1,5 +1,5 @@
-// What the promptless-terms launcher does with its arguments, and where the package keeps its
-// nushell module.
+// What the promptless-terms launcher does with its arguments, where the package keeps its
+// nushell module, and how the nushell script calls back for Vale and manni.
 
 import { existsSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
@@ -37,6 +37,29 @@ export function nuDirectory(): string {
     if (existsSync(`${candidate}promptless-terms.nu`)) return candidate
   }
   throw new Error('the promptless-terms nushell module is missing from the package')
+}
+
+/**
+ * The command, as argv, that finds one tool the nushell script runs: given `vale` or `manni`, it
+ * prints `{"path": ...}`, or `{"error": ...}` with the reason there is none, as one JSON line on
+ * stdout, and progress such as a first-run download on stderr. It runs resolve-tool beside this
+ * module: dist/resolve-tool.js when installed, or src/terms/resolve-tool.ts through the loader
+ * this process runs with in development.
+ */
+export function resolverCommand(): string[] {
+  const development = fileURLToPath(import.meta.url).endsWith('.ts')
+  const entry = fileURLToPath(new URL(development ? './resolve-tool.ts' : './resolve-tool.js', import.meta.url))
+  return [process.execPath, ...(development ? process.execArgv : []), entry]
+}
+
+/**
+ * Whether nushell's stderr so far could still be the start of an error report, which begins with
+ * `Error:`, in color under FORCE_COLOR. The launcher holds stderr while it could, so that an
+ * argument error becomes a bad_arguments line, and passes the rest through as nushell writes it.
+ */
+export function mayBeErrorReport(coloredStderr: string): boolean {
+  const stderr = coloredStderr.replace(/\x1b\[[0-9;]*m/g, '')
+  return stderr.startsWith('Error:') || 'Error:'.startsWith(stderr)
 }
 
 /** Why a nushell run failed to parse: the caller's arguments, or the package's own scripts. */
