@@ -44,6 +44,9 @@ export function manniDirectory(): string {
   throw new Error("the manni lockfile is missing from the package's manni/ directory")
 }
 
+// @hawkeyexl/manni and @hawkeyexl/inference declare engines.node >=24, and this package supports
+// Node 22: `term write`, the only command promptless-terms runs, was verified to render correctly
+// on Node 22.23.2. --loglevel=error hides npm's EBADENGINE warning about that on purpose.
 function npmCi(directory: string): void {
   const result = spawnSync('npm', ['ci', '--omit=optional', '--ignore-scripts', '--no-audit', '--no-fund', '--loglevel=error'], {
     cwd: directory,
