@@ -215,13 +215,26 @@ def changed-lines [files: list<string>, changed: table, cwd: string]: nothing ->
     } | append 0 | math sum
 }
 
-# The vale-sync commands for the config `setup`, as {preview, execute}: plain when vale-sync finds
-# that config from the working directory itself, which `own` is, and with --config otherwise.
+# `word` as one word of a POSIX shell command: as it is when it holds only characters the shell
+# leaves alone, and in single quotes otherwise.
+def shell-word [word: string]: nothing -> string {
+    if $word =~ '^[A-Za-z0-9_./@%+=:,-]+$' { $word } else { $"'($word | str replace --all "'" "'\\''")'" }
+}
+
+# The commands for the config `setup`, as {preview, execute, vale}: the vale-sync preview and
+# write, and the `vale` run that checks with that config. They are plain when vale-sync and Vale
+# find that config from the working directory itself, which `own` is, and otherwise name it with
+# --config, or cd into its directory first.
 def sync-commands [setup: record, own: oneof<string, nothing>]: nothing -> record {
-    let config = if $own != null and (valeconf located $own) == $setup.path { "" } else {
-        $" --config (valeconf relative-located $env.PWD $setup.path)"
+    if $own != null and (valeconf located $own) == $setup.path {
+        return {preview: "promptless-terms vale-sync --dry-run", execute: "promptless-terms vale-sync --execute", vale: "vale ."}
     }
-    {preview: $"promptless-terms vale-sync($config) --dry-run", execute: $"promptless-terms vale-sync($config) --execute"}
+    let config = (shell-word (valeconf relative-located $env.PWD $setup.path))
+    {
+        preview: $"promptless-terms vale-sync --config ($config) --dry-run"
+        execute: $"promptless-terms vale-sync --config ($config) --execute"
+        vale: $"cd (shell-word (valeconf relative $env.PWD $setup.directory)) && vale ."
+    }
 }
 
 # How lint runs with one Vale setup, or null for none: mode (vale_config or standalone), terms
@@ -246,7 +259,7 @@ def lint-plan [setup: oneof<record, nothing>, top: string, own: oneof<string, no
             {
                 mode: vale_config
                 terms: synced
-                next: (if $own != null and (valeconf located $own) == $setup.path { "vale ." } else { $"cd (valeconf relative $env.PWD $setup.directory) && vale ." })
+                next: $sync.vale
                 next_note: "your Vale setup applies the Terms style, so `vale` checks these terms in your editor and in CI too."
                 warnings: []
             }

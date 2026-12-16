@@ -382,6 +382,22 @@ describe('promptless-terms lint with your Vale setup', () => {
     )
   })
 
+  it('quotes a Vale config path with a space in the commands it names', async () => {
+    const repo = repository({ "user's guide/.vale.ini": 'StylesPath = styles\n\n[*.md]\nBasedOnStyles = Vale\n', "user's guide/styles/.gitkeep": '' })
+    git(repo, 'switch', '--quiet', '-c', 'change')
+    write(repo, "user's guide/intro.md", '# Intro\n\nPlease login first.\n')
+    const unsynced = await run(['--base', 'main'], repo)
+    const synced = await api.run(['vale-sync', '--execute', '--config', "user's guide/.vale.ini"], repo)
+    const checked = await run(['--base', 'main'], repo)
+
+    assert.equal(synced.code, 0, synced.stderr)
+    assert.deepEqual(
+      [warnings(unsynced.stderr).map((warning) => warning.next), runSummary(unsynced.stderr).next],
+      [["promptless-terms vale-sync --config 'user'\\''s guide/.vale.ini' --dry-run"], "promptless-terms vale-sync --config 'user'\\''s guide/.vale.ini' --dry-run"],
+    )
+    assert.equal(runSummary(checked.stderr).next, "cd 'user'\\''s guide' && vale .")
+  })
+
   it("warns when your vocabulary accepts a term to avoid, which Vale then never reports", async () => {
     const repo = repository({
       '.vale.ini': 'StylesPath = styles\nVocab = Acme\n\n[*.md]\nBasedOnStyles = Vale\n',
