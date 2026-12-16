@@ -418,6 +418,29 @@ describe('promptless-terms lint with your Vale setup', () => {
     assert.equal(runSummary(result.stderr).mode, 'vale_config')
   })
 
+  it('makes the vale-sync preview the next step when your vocabulary accepts a term to avoid, rather than a vale run that hides it', async () => {
+    const config = 'StylesPath = styles\nVocab = Acme\n\n[*.md]\nBasedOnStyles = Vale\n'
+    const repo = repository({
+      'docs/.vale.ini': config,
+      'docs/styles/config/vocabularies/Acme/accept.txt': 'login\n',
+      'site/.vale.ini': config,
+      'site/styles/config/vocabularies/Acme/accept.txt': 'Acme\n',
+    })
+    const docs = await api.run(['vale-sync', '--execute'], join(repo, 'docs'))
+    const site = await api.run(['vale-sync', '--execute'], join(repo, 'site'))
+    git(repo, 'switch', '--quiet', '-c', 'change')
+    write(repo, 'docs/guide.md', '# Guide\n\nPlease login first.\n')
+    const alone = await run(['--base', 'main'], repo)
+    write(repo, 'site/index.md', '# Site\n\nPlease login first.\n')
+    const both = await run(['--base', 'main'], repo)
+
+    assert.deepEqual([docs.code, site.code], [0, 0], docs.stderr + site.stderr)
+    assert.deepEqual(
+      [runSummary(alone.stderr).next, runSummary(both.stderr).next],
+      ['promptless-terms vale-sync --config docs/.vale.ini --dry-run', 'promptless-terms vale-sync --config docs/.vale.ini --dry-run'],
+    )
+  })
+
   it('suggests vale-sync without asking to write on a terminal', async () => {
     const repo = valeRepository()
     const result = await api.runInTerminal(['lint', '--base', 'main'], repo, [['[y/N]', 'n']])

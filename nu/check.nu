@@ -452,7 +452,8 @@ def check [groups: table, targets: record, tbx: string, collection: oneof<string
 # synced style older than the fresh render in `fresh` is checked from a copy of the StylesPath in
 # `work` that holds the fresh render, and the plan gains the terms_style_stale warning. The plan
 # also gains a vocab_accepts_avoided_term warning for each term to avoid in `entries` that the
-# config's vocabularies accept, which Vale then never reports. Returns {output, plan}.
+# config's vocabularies accept, which Vale then never reports, and its next step becomes the
+# vale-sync preview, which lists them. Returns {output, plan}.
 def check-with-config [group: record, targets: record, fresh: string, entries: table, top: string, vale: string, home: string, own: oneof<string, nothing>, work: string]: nothing -> record {
     let setup = $group.setup
     let sync = (sync-commands $setup $own)
@@ -491,7 +492,8 @@ def check-with-config [group: record, targets: record, fresh: string, entries: t
             }]
         }
     }
-    {output: $output, plan: ($plan | merge {warnings: ($plan.warnings | append $accepted)})}
+    let next = if ($accepted | is-empty) { $plan.next } else { $sync.preview }
+    {output: $output, plan: ($plan | merge {next: $next, warnings: ($plan.warnings | append $accepted)})}
 }
 
 # The config of `setup` as Vale reads it, from `vale ls-config` with the Vale binary `vale`,
