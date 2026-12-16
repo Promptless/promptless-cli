@@ -77,7 +77,10 @@ export def propose [
     $result.rows | each {|row| $row | insert write_id $result.write_id }
 }
 
-# Revise one entry that is still proposed: set the fields the input names and leave the others.
+# Revise one entry: set the fields the input names and leave the others.
+#
+# Any credential revises a proposed entry. An approved entry needs an organization admin's own
+# API key, such as the one `promptless login` saves, and stays approved.
 #
 # The input is a record, or a JSON object as text. A list replaces the entry's whole list, so
 # name the items to keep, and null clears a text, the owner, or the rank. Returns the term_id,
