@@ -224,7 +224,7 @@ def lint-plan [setup: oneof<record, nothing>, top: string]: nothing -> record {
             mode: standalone
             terms: standalone
             next: "promptless-terms vale-sync --help"
-            next_note: "to keep checking terms in your editor and in CI, set up Vale (https://vale.sh) and run `promptless-terms vale-sync`, which adds the term base to it."
+            next_note: "to keep checking terms in your editor and in CI, set up Vale (https://vale.sh) and run `promptless-terms vale-sync --execute`, which adds the term base to it."
             warnings: []
         }
     }
@@ -258,7 +258,7 @@ def lint-plan [setup: oneof<record, nothing>, top: string]: nothing -> record {
                 next_note: null
                 warnings: [{
                     code: terms_style_not_synced
-                    message: $"This repository has a Vale config \(($setup.shown)) without the Terms style, so lint checked the term base alone, without your Vale config. Add your term base to your Vale setup, so `vale`, your editor, and CI check it: run `promptless-terms vale-sync --dry-run` to see the change, then `promptless-terms vale-sync --yes`."
+                    message: $"This repository has a Vale config \(($setup.shown)) without the Terms style, so lint checked the term base alone, without your Vale config. Add your term base to your Vale setup, so `vale`, your editor, and CI check it: run `promptless-terms vale-sync --dry-run` to see the change, then `promptless-terms vale-sync --execute`."
                     next: "promptless-terms vale-sync --dry-run"
                 }]
             }
@@ -269,8 +269,7 @@ def lint-plan [setup: oneof<record, nothing>, top: string]: nothing -> record {
 # Check files against the term base's approved entries. Returns alerts (one row per alert:
 # file, line, column, severity, check, message, and match), report (the lines that say what lint
 # checked and what to do next), warnings (each with code, message, and next), summary (the
-# record of the `promptless-summary:` line), and offer_sync (whether the repository has a Vale
-# config that vale-sync can add the term base to). Notes on files lint skips go to stderr as it
+# record of the `promptless-summary:` line). Notes on files lint skips go to stderr as it
 # runs.
 export def lint-run [
     paths: list<string>
@@ -300,7 +299,7 @@ export def lint-run [
         errors: 0
         next: $plan.next
     }
-    let empty = {alerts: [], warnings: [], summary: $summary, offer_sync: false}
+    let empty = {alerts: [], warnings: [], summary: $summary}
     if ($files | is-empty) {
         return ($empty | insert report [(if $base != null { $"no changed files that lint checks since the merge base with ($base)." } else { "no files that lint checks." })])
     }
@@ -336,7 +335,6 @@ export def lint-run [
         report: ([$"checked ($checked) against (count $entries 'approved term') for ($scope)($setup_used): ($found_text)." $result.plan.next_note] | compact)
         warnings: $result.plan.warnings
         summary: ($summary | merge {terms: $result.plan.terms, next: $result.plan.next, alerts: ($alerts | length), errors: $errors})
-        offer_sync: ($result.plan.warnings | any {|warning| $warning.code == "terms_style_not_synced" })
     }
 }
 
@@ -381,7 +379,7 @@ def check [files: list<string>, targets: record, tbx: string, collection: oneof<
             next_note: null
             warnings: [{
                 code: terms_style_stale
-                message: $"The Terms style in (valeconf relative $targets.cwd $setup.terms) differs from the term base, so lint checked with the current approved entries. Run `promptless-terms vale-sync --yes` to update it, and commit it again if Git tracks it."
+                message: $"The Terms style in (valeconf relative $targets.cwd $setup.terms) differs from the term base, so lint checked with the current approved entries. Run `promptless-terms vale-sync --execute` to update it, and commit it again if Git tracks it."
                 next: "promptless-terms vale-sync --dry-run"
             }]
         }
@@ -389,20 +387,20 @@ def check [files: list<string>, targets: record, tbx: string, collection: oneof<
     {output: $output, plan: $plan}
 }
 
-# Plan, and unless --dry-run or --check, write, the term base's Terms style into the
-# repository's Vale setup. Returns the plan with `applied`, or null when the term base has no
-# approved entries for the collection, which is a note on stderr. See `promptless-terms vale-sync
-# --help` for the plan's fields. `confirm`, when given, is called with the plan before a write
-# and writes only when it returns true.
+# Preview by default, including for callers of the Nushell module.
 export def vale-sync [
+    --execute
     --dry-run
     --check
     --allow-conflicts
     --config: oneof<string, nothing>
     --styles-path: oneof<string, nothing>
     --collection: oneof<string, nothing>
-    --confirm: oneof<closure, nothing>
 ]: nothing -> oneof<record, nothing> {
+    if ([$dry_run $execute $check] | where {|flag| $flag } | length) > 1 {
+        error make {msg: "bad_arguments: Pass only one of --dry-run, --execute (alias --yes), and --check."}
+    }
+    let preview = not ($execute or $check)
     let top = (repository)
     if $top == null {
         error make {msg: "not_a_git_repo: vale-sync writes into the Vale setup of a Git repository. Run it inside the repository."}
@@ -418,7 +416,7 @@ export def vale-sync [
         error make {msg: "no_vale_config: There is no Vale config (.vale.ini) in this directory, its parents in the repository, or --config. `promptless-terms lint` checks terms without one. To keep checking terms with Vale, set up Vale (https://vale.sh/docs) and run vale-sync again."}
     }
     let setup = (valeconf setup $config_path $top)
-    if $setup.state == "foreign" { error make {msg: (valeconf name-taken $setup $top)} }
+    if $setup.state == "foreign" and ($setup.terms == null or ($setup.terms | path type) != "dir") { error make {msg: (valeconf name-taken $setup $top)} }
     let styles_path = if $setup.styles == null {
         $styles_path | default $valeconf.DEFAULT_STYLES_PATH
     } else if $styles_path != null {
@@ -435,7 +433,9 @@ export def vale-sync [
     if not (valeconf inside $terms $top) {
         error make {msg: $"styles_path_outside_repo: The Terms directory in ($setup.shown)'s StylesPath leads outside the repository, and vale-sync writes only inside it. Make (valeconf relative $top $styles)/Terms a directory in this repository."}
     }
-    if ($terms | path exists) and (valeconf marker-of $terms) == null {
+    let setup = ($setup | merge {marker: (valeconf marker-of $terms), terms: $terms})
+    let foreign = ($terms | path exists) and $setup.marker == null
+    if $foreign and not $preview {
         error make {msg: (valeconf name-taken ($setup | merge {terms: $terms}) $top)}
     }
 
@@ -451,12 +451,12 @@ export def vale-sync [
     let resolved = ($listed.stdout | from json)
 
     let tbx = (approved-tbx)
-    if not (has-entries $tbx) {
-        note vale-sync "the term base has no approved entries, so there is nothing to write. Approve entries on the Promptless dashboard's Terms page."
-        return null
-    }
     let chosen = (choose-collection $collection $top $tbx)
     let entries = ($tbx | valeconf tbx-entries $chosen)
+    if ($entries | is-empty) and $setup.marker == null and not $preview {
+        note vale-sync (no-rules $chosen)
+        return null
+    }
     let manni = (tool manni PROMPTLESS_MANNI manni_unavailable)
     let work = (mktemp --directory --tmpdir "promptless-terms-vale-sync.XXXXXX")
     let result = try {
@@ -465,27 +465,19 @@ export def vale-sync [
         rm --recursive --force $work
         error make {msg: $error.msg}
     }
-    if $result == null {
-        rm --recursive --force $work
-        note vale-sync (no-rules $chosen)
-        return null
-    }
     let plan = $result.plan
-    if $dry_run or $check or $plan.current {
+    if not $execute or $plan.current {
         rm --recursive --force $work
         return ($plan | insert applied false)
     }
     if $plan.blocked {
         rm --recursive --force $work
+        let edited = ($plan.warnings | where code == terms_style_edited).0?
+        if $edited != null { error make {msg: $"terms_style_name_taken: ($edited.message)"} }
         let pairs = ($plan.conflicts | where blocks | each {|conflict| $conflict.message | str replace $" ($valeconf.DECIDE)" "" } | str join " ")
         let count = ($plan.conflicts | where blocks | length)
         let lead = if $count == 1 { "1 of your Vale rules contradicts the term base:" } else { $"($count) of your Vale rules contradict the term base:" }
         error make {msg: $"terms_conflicts: ($lead) ($pairs) A person decides which is right. Nothing was written. Run `promptless-terms vale-sync --dry-run` for the list, or pass --allow-conflicts to sync anyway."}
-    }
-    let confirmed = if $confirm == null { true } else { do $confirm $plan }
-    if not $confirmed {
-        rm --recursive --force $work
-        return ($plan | insert applied false)
     }
     write-style $terms $plan.would_remove $result $setup ($plan.config_changes | where key == BasedOnStyles) $styles_path $top $work $manni
     rm --recursive --force $work
@@ -511,6 +503,9 @@ def write-style [terms: string, remove: list<string>, result: record, setup: rec
     if ($terms | path exists) and (valeconf marker-of $terms) == null {
         rm --recursive --force $work
         error make {msg: (valeconf name-taken ($setup | merge {terms: $terms}) $top)}
+    }
+    if (valeconf hashes $terms) != $result.hashes or (valeconf marker-of $terms) != $setup.marker or (open --raw $setup.config) != $setup.text {
+        do $fail "Rules or config changed during sync. Run vale-sync again."
     }
     try {
         mkdir $styles
@@ -542,7 +537,7 @@ def write-style [terms: string, remove: list<string>, result: record, setup: rec
 
 # The plan of a sync: render the term base into `work` with the manni binary `manni`, compare it
 # with the Terms directory `terms`, the config, and the team's rules, and return {plan, fresh,
-# marker}, or null when no entry applies to `collection`. vale-sync adds the generator and manni's version to `marker` when
+# marker, hashes}. vale-sync adds the generator and manni's version to `marker` when
 # it writes.
 def sync-plan [
     setup: record
@@ -558,13 +553,25 @@ def sync-plan [
     allow_conflicts: bool
     manni: string
 ]: nothing -> oneof<record, nothing> {
+    let foreign = ($terms | path exists) and $setup.marker == null
     let fresh = (render $tbx $collection $work $manni)
-    if $fresh == null { return null }
+    let fresh = if $fresh != null { $fresh } else {
+        let empty = ($work | path join empty)
+        mkdir $empty
+        $empty
+    }
     let rules = (valeconf rule-files $fresh)
     let fresh_digest = (valeconf digest $fresh)
-    let existing = (valeconf rule-files $terms)
-    let on_disk = (valeconf digest $terms)
-    let edited = $setup.marker != null and $on_disk != $setup.marker.rules_sha256?
+    let hashes = (valeconf hashes $terms)
+    let generated = (valeconf verified $terms $setup.marker $hashes)
+    let fresh_hashes = (valeconf hashes $fresh)
+    let collisions = ($rules | where {|file|
+        $file not-in $generated and (($terms | path join $file | path type) != null)
+    })
+    let edited = not $foreign and (($collisions | is-not-empty) or ($setup.marker != null and $setup.marker.rule_hashes? == null and (valeconf digest $terms) != $setup.marker.rules_sha256))
+    let changes = if $setup.marker == null or $setup.marker.snapshot? != null {
+        valeconf entry-changes ($setup.marker.snapshot? | default []) $entries
+    }
     let shown_terms = (valeconf relative $top $terms)
     let shown_styles = (valeconf relative $top $styles)
 
@@ -572,15 +579,25 @@ def sync-plan [
     let styles_change = if $styles_path == null { [] } else {
         [{section: null, key: StylesPath, from: null, to: $styles_path, line: null}]
     }
-    let config_changes = ($styles_change | append $configured.changes)
+    let compare_only = $foreign or ($setup.marker == null and ($rules | is-empty))
+    let config_changes = if $compare_only { [] } else { $styles_change | append $configured.changes }
 
     let names = ($setup.rows | where key == "BasedOnStyles" | each {|row| valeconf styles-of $row.value } | flatten
         | append ($resolved.GBaseStyles? | default [])
         | append ($resolved.SBaseStyles? | default {} | values | flatten))
+    let names = if $foreign { $names | append Terms } else { $names }
     let vocabularies = ($resolved.Vocab? | default [] | append ($resolved.SVocab? | default {} | values | flatten))
-    let overlaps = (valeconf overlaps $entries $styles $names $vocabularies $top)
+    let overlaps = (valeconf overlaps $entries $styles $names $vocabularies $top $generated)
+    let deleted = if ($overlaps.proposable | is-empty) { [] } else {
+        (call (credential) GET "/term-deletions").deleted
+    }
+    let classified = (valeconf classify $overlaps.proposable $deleted $collection)
 
-    let ignored = (^git -C $top check-ignore --quiet ($terms | path join Deprecated.yml) | complete).exit_code == 0
+    # A file can be untracked even when no ignore pattern matches it.
+    let outputs = ($rules | append $valeconf.MARKER | each {|file| $shown_terms | path join $file })
+    let indexed = (git-in $top internal_error --literal-pathspecs ls-files -z -- ...$outputs | split row (char nul) | compact --empty)
+    let tracked = ($indexed | length) == ($outputs | length)
+    let ignored = (^git -C $top check-ignore -- ...$outputs | complete).exit_code == 0
     let others = (valeconf other-configs $top $setup.config $styles)
     mut warnings = []
     if ($configured.opted_out | is-not-empty) {
@@ -593,20 +610,30 @@ def sync-plan [
     if $edited {
         $warnings = ($warnings | append {
             code: terms_style_edited
-            message: $"Someone edited the generated files in ($shown_terms) since vale-sync wrote them, and vale-sync overwrites them. To change a rule, change its entry on the Promptless dashboard, or propose it with `promptless-terms propose`."
+            message: $"Cannot verify generated rules in ($shown_terms). Review your edits and move conflicting files before syncing. Collisions: ($collisions | str join ', ')."
             next: null
         })
     }
-    if $ignored {
+    if $foreign {
+        $warnings = ($warnings | append {code: terms_style_name_taken, message: $"($shown_terms) belongs to your team. Comparison only. No files or config changes planned.", next: null})
+    } else if $compare_only {
+        $warnings = ($warnings | append {code: no_rules, message: (no-rules $collection), next: null})
+    } else if not $tracked and not $ignored {
+        $warnings = ($warnings | append {
+            code: terms_style_untracked
+            message: $"Git does not track all generated files in ($shown_terms). To share the style, review and commit the generated files and config."
+            next: null
+        })
+    } else if $ignored {
         $warnings = ($warnings | append {
             code: terms_style_gitignored
-            message: $"Git ignores ($shown_terms), so the Terms style stays on this machine. In CI, run `promptless-terms vale-sync --yes` before `vale`, with PROMPTLESS_CLI_API_SECRET set."
+            message: $"Git ignores one or more generated files in ($shown_terms). In CI, run `promptless-terms vale-sync --execute` before `vale`, with PROMPTLESS_CLI_API_SECRET set."
             next: null
         })
     } else {
         $warnings = ($warnings | append {
             code: terms_style_tracked
-            message: $"Git tracks ($shown_terms), so the files show as changes, and committing them is your choice. Committed, `vale` checks terms in your editor and CI without a Promptless credential, but the committed Terms style also overrides Promptless's own term base in Promptless's agent runs and style scans for this repository, so once the term base changes, they enforce the old entries until you run vale-sync again and commit. To avoid that, leave the files uncommitted and run `promptless-terms vale-sync --yes` in CI before `vale`."
+            message: $"Git tracks ($shown_terms), so the files show as changes, and committing them is your choice. Run `promptless-terms vale-sync --check` in CI to catch stale rules."
             next: null
         })
     }
@@ -618,10 +645,10 @@ def sync-plan [
         })
     }
 
-    let would_remove = ($existing | where {|file| $file not-in $rules } | each {|file| $shown_terms | path join $file })
-    let rules_current = $setup.marker != null and $on_disk == $fresh_digest
+    let would_remove = ($generated | where {|file| $file not-in $rules } | each {|file| $shown_terms | path join $file })
+    let rules_current = $setup.marker != null and not $edited and $setup.marker.rules_sha256 == $fresh_digest and $generated == $rules and $setup.marker.snapshot? == $entries
     let current = $rules_current and ($config_changes | is-empty)
-    let blocked = (not $allow_conflicts) and ($overlaps.conflicts | any {|conflict| $conflict.blocks })
+    let blocked = $foreign or $edited or ((not $allow_conflicts) and ($overlaps.conflicts | any {|conflict| $conflict.blocks }))
     let plan = {
         config: $setup.shown
         styles_path: $shown_styles
@@ -629,12 +656,14 @@ def sync-plan [
         entries: ($entries | length)
         current: $current
         rules_current: $rules_current
-        would_write: ($rules | each {|file| $shown_terms | path join $file } | append ($shown_terms | path join $valeconf.MARKER))
+        would_write: (if $compare_only { [] } else { $outputs })
         would_remove: $would_remove
         config_changes: $config_changes
-        tracked_by_git: (not $ignored)
+        tracked_by_git: ($tracked and not $compare_only)
         conflicts: $overlaps.conflicts
-        proposable: {pairs: $overlaps.proposable}
+        entry_changes: $changes
+        proposable: $classified.proposable
+        deleted: $classified.deleted
         not_compared: $overlaps.not_compared
         warnings: $warnings
         blocked: $blocked
@@ -643,7 +672,9 @@ def sync-plan [
         collection: $collection
         entries: ($entries | length)
         rules_sha256: $fresh_digest
+        rule_hashes: $fresh_hashes
+        snapshot: $entries
         synced_at: (date now | date to-timezone UTC | format date "%Y-%m-%dT%H:%M:%SZ")
     }
-    {plan: $plan, fresh: $fresh, marker: $marker}
+    {plan: $plan, fresh: $fresh, marker: $marker, hashes: $hashes}
 }

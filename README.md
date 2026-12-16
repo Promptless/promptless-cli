@@ -130,16 +130,20 @@ lint renders the approved entries into a Vale style named `Terms` with [manni](h
 
 - **No Vale config:** Vale applies the `Terms` style alone, in a temporary directory. lint writes nothing into your repository.
 - **A Vale config with the `Terms` style `vale-sync` writes:** lint runs Vale with your config and reports the `Terms` alerts, so your formats, globs, ignored files, and `Terms` levels such as `Terms.Deprecated = error` apply. When that style differs from the term base, lint checks with the current entries and says so.
-- **A Vale config without the `Terms` style:** Vale applies the `Terms` style alone, and lint suggests `vale-sync`. On a terminal, it offers to run it.
+- **A Vale config without the `Terms` style:** Vale applies the `Terms` style alone, and lint suggests `vale-sync`.
 - **Your own style named `Terms`:** Vale applies the `Terms` style alone, and lint says why.
 
-To keep checking terms, add them to your Vale setup with `promptless-terms vale-sync`. It writes the approved entries into your `StylesPath` as the `Terms` style and adds `Terms` to each section of your `.vale.ini` that names styles, so `vale` checks terms in your editor and in CI with the rest of your rules. It shows the change and asks first; `--dry-run --format json` prints the plan, `--yes` writes without asking, and `--check` exits `3` when the style is out of date. It compares your own substitution rules and vocabularies with the term base, and won't write while one of your rules demands the opposite of an entry, unless you pass `--allow-conflicts`. It never edits your rules, your vocabularies, or `.gitignore`.
+Run `promptless-terms vale-sync` to preview the changes. It leaves your files untouched, including when you run it on a terminal. Use `--execute` to write the generated rules and add `Terms` to the sections of your Vale config that name styles. Use `--check` in CI to exit with code 3 when the style is out of date. Scripts can still use `--dry-run` to preview and `--yes` to apply.
 
-Whether to commit the `Terms` directory is your choice. Committed, `vale` needs no Promptless credential, but Promptless's agents and style scans also use the committed style in place of the term base's own rules in that repository, so run `vale-sync --yes` again and commit after the term base changes. Not committed, CI writes it before running `vale`:
+The preview compares your own substitution rules and vocabularies with the term base, and blocks execution while one of your rules demands the opposite of an entry, unless you pass `--allow-conflicts`. It never edits your rules, your vocabularies, or `.gitignore`.
+
+You can preview even if your team owns a style named `Terms`. The plan distinguishes new word pairs from pairs someone deleted and shows who deleted them and when. A sync records entries and per-file hashes in `.promptless-terms.json` so later plans show which entries changed. Sync preserves extra files and refuses to overwrite edited rules.
+
+Commit generated rules to use `vale` without credentials and run `vale-sync --check` in CI to catch stale entries. Promptless agents and scans replace verified generated rules with a fresh render. If you keep generated rules out of Git, generate them before running Vale in CI.
 
 ```yaml
 - run: npm install --global @promptless/cli
-- run: promptless-terms vale-sync --yes
+- run: promptless-terms vale-sync --execute
   env:
     PROMPTLESS_CLI_API_SECRET: ${{ secrets.PROMPTLESS_CLI_API_SECRET }}
 - run: vale docs

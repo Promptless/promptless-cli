@@ -27,7 +27,7 @@ export function parseTermsArgs(argv: string[]): ParsedTermsArgs {
       ? { kind: 'module-path' }
       : { kind: 'usage_error', message: `unknown option ${argv[1]}`, help: known.help }
   }
-  return { kind: 'run', argv, readsStdin: subcommand === 'propose' || subcommand === 'revise' }
+  return { kind: 'run', argv, readsStdin: (subcommand === 'propose' && !argv.includes('--from-vale')) || subcommand === 'revise' }
 }
 
 /** The package's nu/ directory: beside dist/ when installed, and at the repository root in development. */

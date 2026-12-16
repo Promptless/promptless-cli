@@ -141,7 +141,7 @@ export def marker-of [terms: oneof<string, nothing>]: nothing -> oneof<record, n
     let path = ($terms | path join $MARKER)
     if ($path | path type) != "file" { return null }
     let marker = (try { open --raw $path | from json } catch { null })
-    if ($marker | describe | str starts-with "record") { $marker } else { null }
+    if ($marker | describe | str starts-with "record") and $marker.generated_by? == "promptless-terms vale-sync" and ($marker.rules_sha256? | default "" | $in =~ '^[a-f0-9]{64}$') { $marker } else { null }
 }
 
 # Whether a section of the config names the Terms style in its BasedOnStyles.
@@ -351,19 +351,20 @@ def compare-token [index: table, rule: string, file: string, line: oneof<int, no
 # Compare the team's own rules and vocabularies with the term base's `entries`. `styles` is the
 # StylesPath, `names` the styles the config applies, `vocabularies` the vocabularies it uses, and
 # `top` the repository, which paths in findings are relative to. Returns conflicts (each with
-# code, blocks, rule, file, line, theirs or term, term_base, and message), proposable (the count
+# code, blocks, rule, file, line, theirs or term, term_base, and message), proposable (the list
 # of literal pairs no entry names), and not_compared (the count of patterns that aren't literal,
 # and their files).
-export def overlaps [entries: table, styles: string, names: list<string>, vocabularies: list<string>, top: string]: nothing -> record {
+export def overlaps [entries: table, styles: string, names: list<string>, vocabularies: list<string>, top: string, generated: list<string>]: nothing -> record {
     let index = (term-index $entries)
     mut conflicts = []
-    mut proposable = 0
+    mut proposable = []
     mut skipped = 0
     mut skipped_files = []
-    for name in ($names | uniq | where {|name| $name not-in ["Terms", "Vale"] }) {
+    for name in ($names | uniq | where {|name| $name != "Vale" }) {
         let directory = ($styles | path join $name)
         if not ($directory | path exists) { continue }
         for path in (ls $directory | where type == file and ($it.name =~ '\.ya?ml$') | sort-by name | each {|file| $file.name }) {
+            if $name == "Terms" and ($path | path basename) in $generated { continue }
             let text = (open --raw $path)
             let rule = (try { $text | from yaml } catch { null })
             if ($rule | describe | str starts-with "record") == false { continue }
@@ -388,7 +389,7 @@ export def overlaps [entries: table, styles: string, names: list<string>, vocabu
                 let line = (line-of $text $pair.avoid)
                 let found = if $use == null { compare-token $index $id $file $line $avoid $exact } else { compare-pair $index $id $file $line $avoid $use $exact }
                 if $found == "proposable" {
-                    $proposable += 1
+                    $proposable = ($proposable | append {file: $file, line: $line, avoid: $avoid, use: $use, exact: $exact})
                 } else if $found != null {
                     $conflicts = ($conflicts | append $found)
                 }
@@ -431,4 +432,54 @@ export def overlaps [entries: table, styles: string, names: list<string>, vocabu
     }
     let ordered = ($conflicts | each {|conflict| {code: $conflict.code, blocks: $conflict.blocks} | merge ($conflict | reject code blocks) })
     {conflicts: $ordered, proposable: $proposable, not_compared: {rules: $skipped, files: $skipped_files}}
+}
+
+# Older markers can verify only the whole set. Never infer ownership from a filename.
+export def hashes [terms: string]: nothing -> record {
+    rule-files $terms | reduce --fold {} {|file, acc|
+        $acc | insert $file (open --raw ($terms | path join $file) | hash sha256)
+    }
+}
+
+export def verified [terms: string, marker: any, hashes: record]: nothing -> list<string> {
+    if $marker == null { return [] }
+    if $marker.rule_hashes? == null {
+        if (digest $terms) == $marker.rules_sha256 { return ($hashes | columns) }
+        return []
+    }
+    $hashes | columns | where {|file| ($hashes | select $file) == ($marker.rule_hashes | select -o $file) }
+}
+
+export def entry-changes [before: table, after: table]: nothing -> record {
+    let old = ($before | group-by term_id)
+    let new = ($after | group-by term_id)
+    {
+        added: ($after | where {|entry| $entry.term_id not-in $old })
+        removed: ($before | where {|entry| $entry.term_id not-in $new })
+        changed: ($after | each {|entry|
+            let prior = ($old | select -o $entry.term_id | values).0?.0?
+            if $prior != null and $prior != $entry { {before: $prior, after: $entry} }
+        })
+    }
+}
+
+# The API orders deletions newest first. Require both sides of the substitution to match.
+export def classify [pairs: list, deleted: list, collection: any]: nothing -> record {
+    let relevant = ($deleted | where {|row|
+        $collection == null or ($row.collections | is-empty) or ($row.collections | any {|name| ($name | str lowercase) == ($collection | str lowercase) })
+    })
+    mut new = []
+    mut removed = []
+    for pair in $pairs {
+        let key = {|word| if $pair.exact { $word } else { $word | str lowercase } }
+        let match = ($relevant | where {|row|
+            (do $key $row.label) == (do $key $pair.use) and ($row.avoided_terms | any {|word| (do $key $word) == (do $key $pair.avoid) })
+        }).0?
+        if $match == null {
+            $new = ($new | append $pair)
+        } else {
+            $removed = ($removed | append ($pair | merge ($match | select deleted_at actor_kind actor_id)))
+        }
+    }
+    {proposable: {pairs: ($new | length), rules: $new}, deleted: $removed}
 }

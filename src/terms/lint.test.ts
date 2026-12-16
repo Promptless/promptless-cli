@@ -4,7 +4,7 @@
 
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
-import { existsSync, mkdtempSync, readFileSync, readdirSync, writeFileSync } from 'node:fs'
+import { mkdtempSync, readFileSync, readdirSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { after, before, describe, it } from 'node:test'
@@ -313,21 +313,13 @@ describe('promptless-terms lint with your Vale setup', () => {
     assert.deepEqual([result.code, errorCode(result.stderr)], [1, 'not_logged_in'])
   })
 
-  it('offers to run vale-sync on a terminal, after the alerts', async () => {
-    const declined = valeRepository()
-    const accepted = valeRepository()
-    const no = await api.runInTerminal(['lint', '--base', 'main'], declined, [['vale-sync`. [y/N]', 'n']])
-    const yes = await api.runInTerminal(['lint', '--base', 'main'], accepted, [
-      ['vale-sync`. [y/N]', 'y'],
-      ['Write these files', 'y'],
-    ])
-
-    assert.equal(no.code, 3, no.stdout)
-    assert.ok(no.stdout.indexOf('Terms.Casing') < no.stdout.indexOf('[y/N]'), no.stdout)
-    assert.ok(!no.stdout.includes('promptless-warning:'), no.stdout)
-    assert.equal(git(declined, 'status', '--porcelain'), ' M CHANGELOG.md\n M docs/guide.md\n')
-    assert.equal(yes.code, 3, yes.stdout)
-    assert.ok(existsSync(join(accepted, 'styles/Terms/.promptless-terms.json')), yes.stdout)
+  it('suggests vale-sync without asking to write on a terminal', async () => {
+    const repo = valeRepository()
+    const result = await api.runInTerminal(['lint', '--base', 'main'], repo, [['[y/N]', 'n']])
+    assert.equal(result.code, 3, result.stdout)
+    assert.match(result.stdout, /vale-sync --execute/)
+    assert.doesNotMatch(result.stdout, /\[y\/N\]/)
+    assert.equal(git(repo, 'status', '--porcelain'), ' M CHANGELOG.md\n M docs/guide.md\n')
   })
 })
 
