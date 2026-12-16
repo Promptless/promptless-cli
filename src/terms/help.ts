@@ -80,7 +80,8 @@ options:
 
 Each entry has term_id, language, label, definition, abstract, alt_labels (other terms writers
 may also use), hidden_labels (terms to avoid), broader, narrower, related_terms, see,
-scope_note, review_status, owner, open_question, rank, sources, created_at, and updated_at.
+scope_note, review_status, owner, open_question, rank, sources, products (the products the entry
+applies to; empty means every product), created_at, and updated_at.
 
 ${OUTPUT}
 
@@ -144,10 +145,10 @@ usage:
 input:
   A JSON array of proposals, or a CSV or TSV table with the columns the dashboard's term import
   reads: Term, Concept, Language, Definition, Alternate labels, Rejected labels, Scope note,
-  Owner, Needs decision, Rank, Broader terms, Related terms, and Sources. A JSON proposal has
-  label and, optionally, term_id, language, definition, alt_labels, hidden_labels, scope_note,
-  owner, open_question, rank, broader and related_terms (as labels), and sources (each
-  {title, url, quote}).
+  Owner, Needs decision, Rank, Broader terms, Related terms, Sources, and Products. A JSON
+  proposal has label and, optionally, term_id, language, definition, alt_labels, hidden_labels,
+  scope_note, owner, open_question, rank, broader and related_terms (as labels), sources (each
+  {title, url, quote}), and products (the names of the products the entry applies to).
   The format is detected from the input: JSON when it starts with [ or {, TSV when its first
   line has a tab, and CSV otherwise. Up to 5 MB.
 
@@ -188,8 +189,8 @@ arguments:
 
 input:
   A JSON object with one or more of label, definition, alt_labels, hidden_labels, scope_note,
-  owner, open_question, rank, broader and related_terms (as labels), and sources (each
-  {title, url, quote}).
+  owner, open_question, rank, broader and related_terms (as labels), sources (each
+  {title, url, quote}), and products.
   A list replaces the entry's whole list: send the items to keep, and [] to remove every item.
   null clears definition, scope_note, owner, open_question, or rank.
 
