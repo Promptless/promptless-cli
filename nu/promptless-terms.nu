@@ -137,9 +137,9 @@ export def lint [
 # Write the term base's approved entries into the repository's Vale setup as the style Terms, and
 # add Terms to each section of the Vale config that names styles. Returns the plan: config,
 # styles_path, collection, entries, current, would_write, would_remove, config_changes,
-# tracked_by_git, conflicts, proposable, not_compared, warnings, blocked, and applied. Writes
+# tracked_by_git, conflicts, entry_changes, deleted, proposable, not_compared, warnings, blocked, and applied. Writes
 # unless --dry-run or --check, and fails with terms_conflicts when a rule of yours contradicts an
-# entry, unless --allow-conflicts. Returns nothing when no approved entry applies.
+# entry, unless --allow-conflicts. An empty term base clears verified generated files.
 export def vale-sync [
     --dry-run                               # Return the plan and write nothing
     --check                                 # Return the plan and write nothing; `current` says whether the Terms style and config match the term base

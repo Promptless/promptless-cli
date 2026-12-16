@@ -80,10 +80,25 @@ def "main history" [term_id: string, --format: oneof<string, nothing>]: nothing 
 }
 
 def "main propose" [
+    --from-vale
+    --config: oneof<string, nothing>
+    --collection: oneof<string, nothing>
     --dry-run
     --input-format: oneof<string, nothing>
     --format: oneof<string, nothing>
-]: string -> nothing {
+]: any -> nothing {
+    if $from_vale {
+        if $input_format != null { fail "bad_arguments: --input-format applies only to stdin." }
+        attempt $format {
+            let plan = (check vale-sync --dry-run --config $config --collection $collection)
+            let proposals = ($plan.proposable.rules | group-by use | transpose label rules | each {|group|
+                {label: $group.label, hidden_labels: ($group.rules.avoid | uniq)}
+            })
+            if ($proposals | is-empty) { [] } else { $proposals | promptless-terms propose --dry-run=$dry_run }
+        }
+        return
+    }
+    if $config != null or $collection != null { fail "bad_arguments: --config and --collection require --from-vale." }
     let input = $in
     if ($input | str trim | is-empty) {
         fail "bad_arguments: no proposals on stdin. Pipe a JSON array, or a CSV or TSV table, to promptless-terms propose."
@@ -151,12 +166,30 @@ def "main lint" [
 
 # The plan of a sync, for a person to read: the rule files, the config change, and how your rules
 # compare with the term base.
+def describe-entry [entry: record]: nothing -> string {
+    let preferred = if ($entry.avoid | is-empty) { $entry.label } else { $"($entry.avoid | str join ', ') → ($entry.label)" }
+    if ($entry.allowed | is-empty) { $preferred } else { $"($preferred) [also allowed: ($entry.allowed | str join ', ')]" }
+}
+
+def deletion-note [pair: record]: nothing -> string {
+    $"($pair.file):($pair.line) still enforces ($pair.avoid) → ($pair.use), deleted by ($pair.actor_kind) ($pair.actor_id) on ($pair.deleted_at). Remove the rule or propose the entry again."
+}
+
 def show-plan [plan: record]: nothing -> nothing {
     let scope = if $plan.collection == null { "every collection" } else { $plan.collection }
     let rules = ($plan.would_write | where {|file| $file ends-with ".yml" } | length)
-    print $"Term base: ($plan.entries) approved entries for ($scope) → ($rules) rule files in ($plan.styles_path | path join Terms)"
-    if ($plan.would_remove | is-not-empty) {
-        print $"Removes the rule files the term base no longer has: ($plan.would_remove | str join ', ')"
+    if ($plan.would_write | is-empty) {
+        print $"Comparing your rules with ($plan.entries) approved entries for ($scope)"
+    } else {
+        print $"Term base: ($plan.entries) approved entries for ($scope) → ($rules) rule files in ($plan.styles_path | path join Terms)"
+        if $plan.entry_changes == null {
+            print "The previous sync recorded no entry list. This sync will save one for future comparisons."
+            if ($plan.would_remove | is-not-empty) { print $"Remove ($plan.would_remove | str join ', ')" }
+        } else {
+            for entry in $plan.entry_changes.added { print $"+ Add (describe-entry $entry)" }
+            for entry in $plan.entry_changes.removed { print $"- Remove (describe-entry $entry)" }
+            for change in $plan.entry_changes.changed { print $"~ Change (describe-entry $change.before) to (describe-entry $change.after)" }
+        }
     }
     if ($plan.config_changes | is-not-empty) {
         print ""
@@ -177,23 +210,23 @@ def show-plan [plan: record]: nothing -> nothing {
         vocab_accepts_avoided_term: "never reported"
         vocab_casing_differs: "cased differently"
     }
-    if ($plan.conflicts | is-not-empty) or $plan.proposable.pairs > 0 or $plan.not_compared.rules > 0 {
+    if ($plan.conflicts | is-not-empty) or ($plan.deleted | is-not-empty) or $plan.proposable.pairs > 0 or $plan.not_compared.rules > 0 {
         print ""
         print "Your Vale rules and the term base"
         for conflict in $plan.conflicts {
             let label = ($labels | transpose code label | where code == $conflict.code).0.label
             print $"  ($label | fill --width 18)($conflict.message)"
         }
-        if $plan.proposable.pairs > 0 {
-            let pairs = if $plan.proposable.pairs == 1 { "1 word pair in your rules isn't" } else { $"($plan.proposable.pairs) word pairs in your rules aren't" }
-            print $"  ($pairs) in the term base. To add them, propose them with `promptless-terms propose`."
+        for pair in $plan.deleted { print $"  (deletion-note $pair)" }
+        for pair in $plan.proposable.rules {
+            print $"  ($pair.file):($pair.line) ($pair.avoid) → ($pair.use) is missing. Preview with `promptless-terms propose --from-vale --dry-run`."
         }
         if $plan.not_compared.rules > 0 {
             let patterns = if $plan.not_compared.rules == 1 { "1 pattern isn't a plain word" } else { $"($plan.not_compared.rules) patterns aren't plain words" }
             print $"  ($patterns), so vale-sync didn't compare it with the term base: ($plan.not_compared.files | str join ', ')"
         }
     }
-    if $plan.blocked {
+    if $plan.blocked and ($plan.conflicts | any {|row| $row.blocks }) {
         print ""
         print "vale-sync won't write while a rule of yours contradicts an entry. Change the rule or the entry, or pass --allow-conflicts to write anyway."
     }
@@ -209,6 +242,9 @@ def show-plan [plan: record]: nothing -> nothing {
 # confirmed.
 def report-sync [plan: record, --plan-shown]: nothing -> nothing {
     let terms = ($plan.styles_path | path join Terms)
+    if not $plan_shown or $plan.current {
+        for pair in $plan.deleted { warn vale-sync {code: deleted_term, message: (deletion-note $pair), next: null} }
+    }
     if $plan.current {
         check note vale-sync $"($terms) matches the term base, and every section of ($plan.config) that names styles includes Terms. Nothing to write."
         return

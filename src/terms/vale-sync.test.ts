@@ -51,6 +51,7 @@ const NO_CONFLICTS = {
 }
 
 interface Plan {
+  entry_changes: { added: unknown[]; removed: unknown[]; changed: unknown[] }
   current: boolean
   rules_current: boolean
   would_write: string[]
@@ -181,7 +182,15 @@ describe('promptless-terms vale-sync', () => {
           },
         ],
         // blocklist → denylist and dropdown → drop-down list name no entry.
-        proposable: { pairs: 2 },
+        entry_changes: { added: found.entry_changes.added, changed: [], removed: [] },
+        deleted: [],
+        proposable: {
+          pairs: 2,
+          rules: [
+            { file: 'styles/Acme/Words.yml', line: 7, avoid: 'blocklist', use: 'denylist', exact: true },
+            { file: 'styles/Acme/Words.yml', line: 9, avoid: 'dropdown', use: 'drop-down list', exact: true },
+          ],
+        },
         not_compared: { rules: 1, files: ['styles/Acme/Words.yml'] },
         warnings: [
           { code: 'section_opted_out', message: found.warnings[0].message, next: null },
@@ -244,9 +253,11 @@ describe('promptless-terms vale-sync', () => {
     api.termBase = TERM_BASE
 
     assert.equal(written.code, 0, written.stderr)
-    assert.deepEqual(Object.keys(marker), ['generated_by', 'manni', 'collection', 'entries', 'rules_sha256', 'synced_at'])
+    assert.deepEqual(Object.keys(marker), ['generated_by', 'manni', 'collection', 'entries', 'rules_sha256', 'rule_hashes', 'snapshot', 'synced_at'])
     assert.deepEqual([marker.generated_by, marker.collection, marker.entries], ['promptless-terms vale-sync', 'acme/docs', 4])
     assert.deepEqual([check.code, again.code, JSON.parse(again.stdout).current, JSON.parse(again.stdout).applied], [0, 0, true, false])
+    assert.equal(stalePlan.entry_changes.changed.length, 2)
+    assert.equal(stalePlan.entry_changes.removed.length, 2)
     assert.equal(stale.code, 3, stale.stderr)
     assert.deepEqual([stalePlan.current, stalePlan.rules_current, stalePlan.would_remove], [false, false, ['styles/Terms/Casing.yml', 'styles/Terms/SSO.yml']])
     assert.equal(updated.code, 0, updated.stderr)
@@ -265,7 +276,7 @@ describe('promptless-terms vale-sync', () => {
     assert.deepEqual([signedOut.code, errorCode(signedOut.stderr)], [1, 'not_logged_in'])
   })
 
-  it('reports and overwrites a generated file someone edited', async () => {
+  it('reports and protects a generated file someone edited', async () => {
     const repo = repository({ '.vale.ini': CONFIG, ...NO_CONFLICTS })
     await sync(['--yes'], repo)
     const generated = readFileSync(join(repo, 'styles/Terms/Deprecated.yml'), 'utf8')
@@ -274,8 +285,50 @@ describe('promptless-terms vale-sync', () => {
     const overwritten = await sync(['--yes'], repo)
 
     assert.deepEqual([edited.current, edited.warnings.map((warning) => warning.code)], [false, ['section_opted_out', 'terms_style_edited', 'terms_style_tracked']])
-    assert.equal(overwritten.code, 0, overwritten.stderr)
-    assert.equal(readFileSync(join(repo, 'styles/Terms/Deprecated.yml'), 'utf8'), generated)
+    assert.equal(errorCode(overwritten.stderr), 'terms_style_name_taken')
+    assert.equal(readFileSync(join(repo, 'styles/Terms/Deprecated.yml'), 'utf8'), `${generated}  extra: words\n`)
+  })
+
+  it('compares a team-owned Terms style without taking it over', async () => {
+    const repo = repository({
+      '.vale.ini': CONFIG.replace('Vale, Acme', 'Vale, Acme, Terms'),
+      ...NO_CONFLICTS,
+      'styles/Terms/Custom.yml': RULES['styles/Acme/Words.yml'],
+      'styles/Terms/.promptless-terms.json': '{}',
+    })
+    const deletion = { label: 'denylist', avoided_terms: ['blocklist'], actor_kind: 'user', actor_id: 'u1', deleted_at: '2026-12-12T00:00:00Z' }
+    api.deleted = [{ ...deletion, collections: ['another'] }, { ...deletion, collections: [], actor_id: 'u2' }]
+    try {
+      const result = await plan(repo)
+      assert.deepEqual([result.would_write, result.config_changes, result.blocked], [[], [], true])
+      const output = await sync(['--dry-run', '--format', 'table'], repo)
+      assert.match(output.stdout, /Terms\/Custom.yml:7 still enforces blocklist → denylist, deleted by user u2 on 2026-12-12/)
+      assert.match(output.stdout, /dropdown → drop-down list is missing/)
+      assert.doesNotMatch(output.stdout, /blocklist → denylist is missing/)
+      const proposal = await api.run(['propose', '--from-vale', '--dry-run'], repo)
+      assert.equal(proposal.code, 0, proposal.stderr)
+      assert.deepEqual(JSON.parse(proposal.stdout), { label: 'drop-down list', hidden_labels: ['dropdown'], write_id: null })
+      assert.deepEqual(changed(repo), [])
+    } finally {
+      api.deleted = []
+    }
+  })
+
+  it('removes the final generated rules while preserving a team file in the same directory', async () => {
+    const repo = repository({ '.vale.ini': CONFIG, ...NO_CONFLICTS })
+    assert.equal((await sync(['--yes'], repo)).code, 0)
+    write(repo, 'styles/Terms/Local.yml', NO_CONFLICTS['styles/Acme/Words.yml'])
+    api.termBase = tbx()
+    try {
+      const preview = await sync(['--dry-run', '--format', 'table'], repo)
+      assert.match(preview.stdout, /Remove login → sign in/, preview.stderr)
+      const result = await sync(['--yes'], repo)
+      assert.equal(result.code, 0, result.stderr)
+      assert.deepEqual(readdirSync(join(repo, 'styles/Terms')).sort(), ['.promptless-terms.json', 'Local.yml'])
+      assert.equal((await plan(repo)).current, true)
+    } finally {
+      api.termBase = TERM_BASE
+    }
   })
 
   it('refuses a style or package of your own named Terms, and writes nothing', async () => {

@@ -140,6 +140,7 @@ Promptless dashboard. A skipped proposal writes nothing, and the others still wr
 
 usage:
   promptless-terms propose [options] < proposals
+  promptless-terms propose --from-vale [--config <path>] [--collection <repo>] [--dry-run]
 
 input:
   A JSON array of proposals, or a CSV or TSV table with the columns the dashboard's term import
@@ -153,6 +154,9 @@ input:
 
 options:
   --dry-run                     Show what would happen without writing anything
+  --from-vale                   Propose new word pairs from the rules compared by vale-sync.
+                                Skips deleted pairs and patterns. Leaves Vale files untouched.
+                                --config and --collection select the same rules as vale-sync.
   --input-format json|csv|tsv   The input's format, when detection would get it wrong
   --format table|json|csv|tsv   Output format
   -h, --help                    Show this help
@@ -361,21 +365,20 @@ repository's StylesPath, and adds Terms to BasedOnStyles in each section of your
 names styles. Your own \`vale\` then checks terms with the rest of your rules: in your editor, on
 your machine, and in CI. These are the same Terms rules Promptless's agents apply.
 
-vale-sync shows the files and the config change, and asks before it writes. It changes nothing
-else: not your own rules, not your vocabularies, and not .gitignore. When your config names no
-StylesPath, it adds StylesPath = .vale/styles.
+Start with \`promptless-terms vale-sync --dry-run\` to compare your own rules with the term
+base. If your team already has a style named Terms, the comparison leaves your files and config
+alone. Rename that style before installing generated rules.
 
-Whether to commit the Terms directory is your choice, and vale-sync says whether Git tracks it.
-  - Committed, \`vale\` checks terms with no Promptless credential. But Promptless's agents and
-    style scans also use a committed Terms style in place of the term base's own rules in this
-    repository. When the term base changes, they enforce the old entries until you run
-    \`promptless-terms vale-sync --yes\` again and commit. \`vale-sync --check\` in CI fails
-    when the committed style is out of date.
-  - Not committed, CI runs \`promptless-terms vale-sync --yes\` before \`vale\`, with
-    PROMPTLESS_CLI_API_SECRET set, and always checks with the current term base.
+The plan shows additions, removals and edits since the last sync, along with config changes.
+The first sync saves a list of entries and a hash for each generated rule in .promptless-terms.json.
+Sync preserves files your team added and stops if a generated rule would overwrite your work.
+When your config names no StylesPath, it adds StylesPath = .vale/styles.
 
-The Terms directory is generated, and vale-sync replaces it each time. To change a rule, change
-its entry on the Promptless dashboard, or propose the change with \`promptless-terms propose\`.
+Commit the generated files to run \`vale\` without credentials. Use \`vale-sync --check\` in CI
+to catch stale rules. Promptless agents and scans use the live term base in place of verified
+generated files. If you leave generated files uncommitted, run \`vale-sync --yes\` before Vale
+in CI with PROMPTLESS_CLI_API_SECRET set.
+
 To change a rule's level, set it in your Vale config, such as \`Terms.Deprecated = error\` to
 fail on terms to avoid.
 
@@ -438,8 +441,9 @@ plan:
   already match), rules_current (whether the Terms directory alone does), would_write and
   would_remove (paths from the top of the repository), config_changes (each with section, key,
   from, to, and line), tracked_by_git, conflicts (each with code, blocks, rule, file, line,
-  theirs or term, term_base, and message), proposable (pairs, the word pairs in your rules that
-  no entry names), not_compared (rules, files), warnings (each with code, message, and next),
+  theirs or term, term_base, and message), entry_changes (added, removed, changed, or null
+  for a legacy marker), proposable (pairs count and rules), deleted (rules still enforcing
+  a deleted pair, with actor and time), not_compared (rules, files), warnings (each with code, message, and next),
   and blocked (whether --yes would fail). --yes and --check print the plan only with --format
   json, --yes with applied.
 
@@ -448,7 +452,8 @@ warnings:
   with code, message, and next, a command that writes nothing, or null when a person decides.
   At a terminal, each is a plain note instead.
     section_opted_out       a section sets an empty BasedOnStyles, so its files aren't checked
-    terms_style_edited      someone edited the generated files, and vale-sync overwrote them
+    terms_style_edited      sync stopped to protect unverified files
+    deleted_term            remove the pair from your rule or propose it again
     terms_style_tracked     Git tracks the Terms directory: see above on committing it
     terms_style_gitignored  Git ignores the Terms directory: run vale-sync in CI
     several_vale_configs    the repository has other Vale configs, which vale-sync left alone

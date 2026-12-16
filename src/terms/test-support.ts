@@ -165,6 +165,7 @@ sys.exit(os.waitstatus_to_exitcode(status))
 /** A fake Promptless API that serves `termBase` as the approved entries, and the launcher to run against it. */
 export class FakePromptless {
   termBase: string
+  deleted: unknown[] = []
   readonly exports: string[] = []
   private baseUrl = ''
   private bin = ''
@@ -172,13 +173,22 @@ export class FakePromptless {
   private nu = ''
   private stubs = ''
   private server = createServer((req, res) => {
-    req.resume()
+    let body = ''
+    req.setEncoding('utf8').on('data', (chunk) => (body += chunk))
     req.on('end', () => {
       if (req.headers.authorization !== 'Bearer sk-pl-good') {
         res.writeHead(401, { 'Content-Type': 'application/json' })
         return void res.end(JSON.stringify({ error: 'authentication_failed', message: 'Authentication failed.' }))
       }
       const url = new URL(req.url ?? '/', this.baseUrl)
+      if (req.method === 'POST' && url.pathname === '/v1/term-proposals' && url.searchParams.get('dry_run') === 'true') {
+        res.writeHead(200, { 'Content-Type': 'application/json' })
+        return void res.end(JSON.stringify({ rows: JSON.parse(body), write_id: null }))
+      }
+      if (req.method === 'GET' && url.pathname === '/v1/term-deletions') {
+        res.writeHead(200, { 'Content-Type': 'application/json' })
+        return void res.end(JSON.stringify({ deleted: this.deleted }))
+      }
       if (req.method === 'GET' && url.pathname === '/v1/term-export') {
         this.exports.push(url.search)
         res.writeHead(200, { 'Content-Type': 'application/x-tbx+xml' })
