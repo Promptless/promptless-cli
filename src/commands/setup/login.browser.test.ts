@@ -1,12 +1,13 @@
 import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
-import { constants, createPublicKey, publicEncrypt } from 'node:crypto'
 import { mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { createServer } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, it } from 'node:test'
+
+import { KEY_TYPE, encryptApiKey } from '../../lib/auth/keypair'
 
 const PREVIOUS_KEY = 'sk-pl-previous'
 const ORIGINAL_CONFIG = `PROMPTLESS_CLI_API_SECRET=${PREVIOUS_KEY}\nOTHER_SETTING=keep\n`
@@ -96,21 +97,12 @@ async function runLogin(scenario: LoginScenario) {
     assert.equal(authUrl.pathname, '/cli/auth')
     assert.equal(authUrl.searchParams.get('intent'), 'setup')
     assert.equal(authUrl.searchParams.get('org_id'), 'org_expected')
-    const publicKey = createPublicKey({
-      key: Buffer.from(authUrl.searchParams.get('public_key')!, 'base64url'),
-      type: 'spki',
-      format: 'der',
-    })
     const payload = scenario.cancel
       ? { state: authUrl.searchParams.get('state'), error: 'user_cancelled', error_description: 'Cancelled' }
       : {
           state: authUrl.searchParams.get('state'),
-          key_type: 'v1',
-          encrypted_key: publicEncrypt({
-            key: publicKey,
-            padding: constants.RSA_PKCS1_OAEP_PADDING,
-            oaepHash: 'sha256',
-          }, Buffer.from(NEW_KEY)).toString('base64url'),
+          key_type: KEY_TYPE,
+          encrypted_key: await encryptApiKey(NEW_KEY, authUrl.searchParams.get('public_key')!),
         }
     const callback = await fetch(authUrl.searchParams.get('redirect_uri')!, {
       method: 'POST',

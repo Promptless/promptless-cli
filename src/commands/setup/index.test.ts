@@ -1,6 +1,5 @@
 import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
-import { constants as cryptoConstants, createPublicKey, publicEncrypt } from 'node:crypto'
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { createServer } from 'node:http'
 import type { Server } from 'node:http'
@@ -10,6 +9,7 @@ import { join } from 'node:path'
 import { after, before, describe, it } from 'node:test'
 import { fileURLToPath } from 'node:url'
 
+import { KEY_TYPE, encryptApiKey } from '../../lib/auth/keypair'
 import { ERROR_LINE_PREFIX } from '../../lib/errors'
 import { SETUP_COMMAND } from './pause'
 
@@ -25,15 +25,6 @@ interface Run {
   exitCode: number | null
   stdout: string
   stderr: string
-}
-
-function encryptTo(publicKeyB64u: string, plaintext: string): string {
-  const publicKey = createPublicKey({ key: Buffer.from(publicKeyB64u, 'base64url'), format: 'der', type: 'spki' })
-  const ciphertext = publicEncrypt(
-    { key: publicKey, padding: cryptoConstants.RSA_PKCS1_OAEP_PADDING, oaepHash: 'sha256' },
-    Buffer.from(plaintext, 'utf8'),
-  )
-  return ciphertext.toString('base64url')
 }
 
 function nextLine(stdout: string): string {
@@ -64,13 +55,16 @@ describe('promptless setup without a TTY', () => {
             return reply(202, { email: JSON.parse(raw).email, expires_in_seconds: 600, resend_after_seconds: 60 })
           case 'POST /v1/auth/email-code/verify': {
             const body = JSON.parse(raw) as { public_key: string }
-            return reply(200, {
-              encrypted_key: encryptTo(body.public_key, KEY),
-              key_type: 'v1',
-              organization_id: ORG,
-              account_created: true,
-              organization_created: true,
-            })
+            void encryptApiKey(KEY, body.public_key).then((encryptedKey) =>
+              reply(200, {
+                encrypted_key: encryptedKey,
+                key_type: KEY_TYPE,
+                organization_id: ORG,
+                account_created: true,
+                organization_created: true,
+              }),
+            )
+            return
           }
           case 'GET /v1/me':
             if (req.headers.authorization !== `Bearer ${KEY}`) return reply(401, { error: 'authentication_failed' })

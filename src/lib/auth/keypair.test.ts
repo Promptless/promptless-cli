@@ -1,29 +1,20 @@
 import assert from 'node:assert/strict'
-import { constants as cryptoConstants, createPublicKey, publicEncrypt } from 'node:crypto'
 import { describe, it } from 'node:test'
 
-import { base64UrlDecode, base64UrlEncode, decryptApiKey, generateKeypair } from './keypair'
-
-/** Encrypt as the runtime does for `key_type` v1. */
-function encryptTo(publicKeyB64u: string, plaintext: string): string {
-  const publicKey = createPublicKey({ key: base64UrlDecode(publicKeyB64u), format: 'der', type: 'spki' })
-  const ciphertext = publicEncrypt(
-    { key: publicKey, padding: cryptoConstants.RSA_PKCS1_OAEP_PADDING, oaepHash: 'sha256' },
-    Buffer.from(plaintext, 'utf8'),
-  )
-  return base64UrlEncode(ciphertext)
-}
+import { base64UrlDecode, base64UrlEncode, decryptApiKey, encryptApiKey, generateKeypair } from './keypair'
 
 describe('keypair', () => {
-  it('decrypts a key encrypted to its public half', () => {
-    const keys = generateKeypair()
-    assert.equal(decryptApiKey(encryptTo(keys.publicKeyB64u, 'sk-pl-round-trip'), keys.privateKey), 'sk-pl-round-trip')
+  it('decrypts a key encrypted to its public half', async () => {
+    const keys = await generateKeypair()
+    const sealed = await encryptApiKey('sk-pl-round-trip', keys.publicKeyB64u)
+    assert.equal(await decryptApiKey(sealed, keys.privateKey), 'sk-pl-round-trip')
   })
 
-  it('refuses a key encrypted to another keypair', () => {
-    const ours = generateKeypair()
-    const theirs = generateKeypair()
-    assert.throws(() => decryptApiKey(encryptTo(theirs.publicKeyB64u, 'sk-pl-other'), ours.privateKey))
+  it('refuses a key encrypted to another keypair', async () => {
+    const ours = await generateKeypair()
+    const theirs = await generateKeypair()
+    const sealed = await encryptApiKey('sk-pl-other', theirs.publicKeyB64u)
+    await assert.rejects(decryptApiKey(sealed, ours.privateKey))
   })
 
   it('round-trips base64url without padding or URL-unsafe characters', () => {

@@ -1,6 +1,6 @@
 import { COMMANDS } from './registry'
 
-const USAGE = `promptless completion — print a shell completion script
+export const USAGE = `promptless completion — print a shell completion script
 
 usage:
   promptless completion <shell>
@@ -87,6 +87,19 @@ case $state in
           '--json[output JSON]' \\
           '(-h --help)'{-h,--help}'[show help]'
         ;;
+      auth)
+        _arguments \\
+          '1:subcommand:(token)' \\
+          '(-h --help)'{-h,--help}'[show help]'
+        ;;
+      people)
+        _arguments \\
+          '1:subcommand:(find)' \\
+          '--system[system the account belongs to]:system:(slack jira github gitlab email dashboard linear name)' \\
+          '--id[account to look up]:account:' \\
+          '--json[output JSON]' \\
+          '(-h --help)'{-h,--help}'[show help]'
+        ;;
       setup)
         _arguments \\
           '(--browser)--email[sign in with this email]:email:' \\
@@ -151,6 +164,22 @@ _promptless_complete() {
         COMPREPLY=($(compgen -W "--json -h --help" -- "$cur"))
       fi
       ;;
+    auth)
+      if [ "$cword" -eq 2 ]; then
+        COMPREPLY=($(compgen -W "token" -- "$cur"))
+      elif [[ "$cur" == -* ]]; then
+        COMPREPLY=($(compgen -W "-h --help" -- "$cur"))
+      fi
+      ;;
+    people)
+      if [ "$cword" -eq 2 ]; then
+        COMPREPLY=($(compgen -W "find" -- "$cur"))
+      elif [ "\${COMP_WORDS[cword-1]}" = "--system" ]; then
+        COMPREPLY=($(compgen -W "slack jira github gitlab email dashboard linear name" -- "$cur"))
+      elif [[ "$cur" == -* ]]; then
+        COMPREPLY=($(compgen -W "--system --id --json -h --help" -- "$cur"))
+      fi
+      ;;
     setup)
       case "\${COMP_WORDS[COMP_CWORD-1]}" in
         --trigger-on)
@@ -196,6 +225,13 @@ function fishScript(): string {
     "complete -c promptless -n '__fish_seen_subcommand_from logout' -s h -l help -d 'Show help'",
     "complete -c promptless -n '__fish_seen_subcommand_from whoami' -l json -d 'Output JSON'",
     "complete -c promptless -n '__fish_seen_subcommand_from whoami' -s h -l help -d 'Show help'",
+    "complete -c promptless -n '__fish_seen_subcommand_from auth; and not __fish_seen_subcommand_from token' -a token -d 'Print an API credential as JSON'",
+    "complete -c promptless -n '__fish_seen_subcommand_from auth' -s h -l help -d 'Show help'",
+    "complete -c promptless -n '__fish_seen_subcommand_from people; and not __fish_seen_subcommand_from find' -a find -d 'Find who has an account'",
+    "complete -c promptless -n '__fish_seen_subcommand_from people' -l system -x -a 'slack jira github gitlab email dashboard linear name' -d 'System the account belongs to'",
+    "complete -c promptless -n '__fish_seen_subcommand_from people' -l id -x -d 'Account to look up'",
+    "complete -c promptless -n '__fish_seen_subcommand_from people' -l json -d 'Output JSON'",
+    "complete -c promptless -n '__fish_seen_subcommand_from people' -s h -l help -d 'Show help'",
     "complete -c promptless -n '__fish_seen_subcommand_from setup' -l email -x -d 'Sign in with this email'",
     "complete -c promptless -n '__fish_seen_subcommand_from setup' -l code -x -d 'The 8-digit code from the email'",
     "complete -c promptless -n '__fish_seen_subcommand_from setup' -l org -x -d 'Organization id'",

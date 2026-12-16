@@ -192,3 +192,77 @@ export async function whoami(apiSecret: string, baseUrl?: string): Promise<Whoam
     throw err
   }
 }
+
+/** The organization an API key belongs to, from `GET /v1/account`. */
+export interface AccountResponse {
+  org_id: string
+  org_name: string | null
+}
+
+/**
+ * Read the organization an API key belongs to. Any key works, org-level or restricted to a person.
+ *
+ * @throws AuthError when the key is unknown or revoked.
+ */
+export async function getAccount(apiSecret: string, opts: { baseUrl?: string } = {}): Promise<AccountResponse> {
+  return request<AccountResponse>('GET', '/v1/account', { apiSecret, baseUrl: opts.baseUrl })
+}
+
+/** The systems a person's account can belong to in the Promptless people directory. */
+export const PEOPLE_SYSTEMS = [
+  'slack',
+  'jira',
+  'github',
+  'gitlab',
+  'email',
+  'dashboard',
+  'linear',
+  'name',
+] as const
+
+export type PeopleSystem = (typeof PEOPLE_SYSTEMS)[number]
+
+/** One account linked to a person: a Slack member, a GitHub login, an email address, and so on. */
+export interface PersonAccount {
+  system: PeopleSystem
+  /** The account's identifier in its system, such as `U0123ABCD` or `octocat`. */
+  id: string
+  /** How the system shows the account, such as a Slack display name, when the directory knows it. */
+  shown_as: string | null
+  /** Whether the system itself confirmed the account belongs to this person. */
+  confirmed: boolean
+  active: boolean
+}
+
+/** A person in the Promptless people directory. */
+export interface Person {
+  person_id: string
+  display_name: string
+  accounts: PersonAccount[]
+}
+
+export interface FindPeopleResponse {
+  /** Everyone in the directory who has the account; empty when nobody does. */
+  matches: Person[]
+}
+
+export interface FindPeopleOptions {
+  /** Defaults to `API_BASE_URL`. */
+  baseUrl?: string
+}
+
+/**
+ * Look up who has an account in one system.
+ *
+ * @throws AuthError on 401.
+ * @throws ApiError on any other non-2xx status, such as 422 for an id the system can't parse.
+ */
+export async function findPeople(
+  apiSecret: string,
+  system: PeopleSystem,
+  id: string,
+  opts: FindPeopleOptions = {},
+): Promise<FindPeopleResponse> {
+  const query = new URLSearchParams({ system, id })
+  return request<FindPeopleResponse>('GET', `/v1/people/find?${query}`, { apiSecret, baseUrl: opts.baseUrl })
+}

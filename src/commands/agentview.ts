@@ -1,6 +1,6 @@
 import TurndownService from 'turndown'
 
-const HELP = `promptless agentview — fetch a docs page and show what a coding agent sees
+export const HELP = `promptless agentview — fetch a docs page and show what a coding agent sees
 
 usage:
   promptless agentview <url>

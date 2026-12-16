@@ -78,7 +78,7 @@ describe('email-code API contract', () => {
   it('verifies with the code, public key, and organization name and returns the encrypted key', async () => {
     const body = {
       encrypted_key: 'ct',
-      key_type: 'v1',
+      key_type: KEY_TYPE,
       organization_id: 'org_new',
       account_created: true,
       organization_created: true,

@@ -1,7 +1,7 @@
 import { AuthError, whoami } from '../lib/api'
 import { getApiSecret } from '../lib/config'
 
-const HELP = `promptless whoami — display the currently authenticated user
+export const HELP = `promptless whoami — display the currently authenticated user
 
 usage:
   promptless whoami [options]

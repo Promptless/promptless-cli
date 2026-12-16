@@ -338,7 +338,7 @@ async function emailCodeSession(opts: SignInOptions, deps: SignInDeps): Promise<
     email,
     gitRemoteOwner: opts.gitRemoteOwner,
   })
-  const keys = generateKeypair()
+  const keys = await generateKeypair()
   let code = opts.code ?? (await sendAndAskForCode(email, opts, deps))
   let organizationId = opts.org
 
@@ -423,7 +423,7 @@ async function emailCodeSession(opts: SignInOptions, deps: SignInDeps): Promise<
 
     let apiSecret: string
     try {
-      apiSecret = decryptApiKey(response.encrypted_key, keys.privateKey)
+      apiSecret = await decryptApiKey(response.encrypted_key, keys.privateKey)
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err)
       throw new SetupError('login_failed', `Sign-in failed: the key did not decrypt (${message}).`)

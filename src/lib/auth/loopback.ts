@@ -5,7 +5,7 @@ import { createInterface } from 'node:readline'
 import type { Interface as ReadlineInterface } from 'node:readline'
 
 import { APP_BASE_URL } from '../api'
-import { KEY_TYPE, base64UrlEncode, decryptApiKey, generateKeypair } from './keypair'
+import { KEY_TYPE, decryptApiKey, generateKeypair } from './keypair'
 
 // Loopback login: the CLI generates a one-time keypair (`./keypair`), opens
 // `${APP_BASE_URL}/cli/auth`, and receives a new API key encrypted to the
@@ -49,7 +49,7 @@ export interface LoopbackLogin {
    */
   result: Promise<CallbackResult>
   /** Try a code the user pasted. Returns true when it decrypted and settled the login. */
-  submitCode: (code: string) => boolean
+  submitCode: (code: string) => Promise<boolean>
 }
 
 interface AuthUrlParams {
@@ -119,8 +119,8 @@ async function listenOnLoopback(server: Server): Promise<number> {
 export async function startLoopbackLogin(opts: LoopbackLoginOptions): Promise<LoopbackLogin> {
   const appBaseUrl = opts.appBaseUrl ?? APP_BASE_URL
   const origin = originOf(appBaseUrl)
-  const { publicKeyB64u, privateKey } = generateKeypair()
-  const expectedState = base64UrlEncode(randomBytes(16))
+  const { publicKeyB64u, privateKey } = await generateKeypair()
+  const expectedState = randomBytes(16).toString('base64url')
 
   const server = createServer()
   const port = await listenOnLoopback(server)
@@ -158,10 +158,12 @@ export async function startLoopbackLogin(opts: LoopbackLoginOptions): Promise<Lo
     })
   }, opts.timeoutMs)
 
-  const submitCode = (code: string): boolean => {
+  const submitCode = async (code: string): Promise<boolean> => {
     if (settled) return false
     try {
-      finish({ ok: true, apiKey: decryptApiKey(code.trim(), privateKey) })
+      const apiKey = await decryptApiKey(code.trim(), privateKey)
+      if (settled) return false
+      finish({ ok: true, apiKey })
       return true
     } catch {
       return false
@@ -169,10 +171,11 @@ export async function startLoopbackLogin(opts: LoopbackLoginOptions): Promise<Lo
   }
 
   if (opts.readPastedCode) {
-    rl = createInterface({ input: process.stdin })
-    rl.on('line', (line) => {
+    // Raw TTY input accepts a hybrid encrypted code longer than macOS's canonical line limit.
+    rl = createInterface({ input: process.stdin, terminal: Boolean(process.stdin.isTTY) })
+    rl.on('line', async (line) => {
       if (settled || !line.trim()) return
-      if (!submitCode(line)) opts.onInvalidPaste?.()
+      if (!(await submitCode(line)) && !settled) opts.onInvalidPaste?.()
     })
   }
 
@@ -270,7 +273,7 @@ export async function startLoopbackLogin(opts: LoopbackLoginOptions): Promise<Lo
 
     let apiKey: string
     try {
-      apiKey = decryptApiKey(encryptedKey, privateKey)
+      apiKey = await decryptApiKey(encryptedKey, privateKey)
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err)
       reject({ error: 'decrypt_failed', detail: msg }, `failed to decrypt API key: ${msg}`)

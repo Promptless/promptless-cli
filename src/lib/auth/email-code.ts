@@ -28,7 +28,7 @@ export interface VerifyEmailCodeRequest {
 
 /** `POST /v1/auth/email-code/verify` (200). */
 export interface VerifyEmailCodeResponse {
-  /** The new API key, RSA-encrypted to `public_key`. */
+  /** The new API key, encrypted to `public_key`. */
   encrypted_key: string
   key_type: string
   organization_id: string

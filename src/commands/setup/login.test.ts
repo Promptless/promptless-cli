@@ -1,11 +1,10 @@
 import assert from 'node:assert/strict'
-import { constants as cryptoConstants, createPublicKey, publicEncrypt } from 'node:crypto'
 import { afterEach, beforeEach, describe, it, mock } from 'node:test'
 
 import { ApiError, AuthError } from '../../lib/api'
 import type { WhoamiResponse } from '../../lib/api'
 import type { EmailAuthOrganization, VerifyEmailCodeRequest } from '../../lib/auth/email-code'
-import { base64UrlDecode, base64UrlEncode } from '../../lib/auth/keypair'
+import { KEY_TYPE, encryptApiKey } from '../../lib/auth/keypair'
 import { signIn } from './login'
 import type { ExpiredCodeChoice, SignInDeps, SignInOptions } from './login'
 import { SetupError } from './output'
@@ -49,16 +48,6 @@ function me(email: string, orgId: string, orgName: string): WhoamiResponse {
   return { user_id: 'user_1', email, name: null, organization_id: orgId, organization_name: orgName }
 }
 
-function encryptTo(publicKeyB64u: string, plaintext: string): string {
-  const publicKey = createPublicKey({ key: base64UrlDecode(publicKeyB64u), format: 'der', type: 'spki' })
-  return base64UrlEncode(
-    publicEncrypt(
-      { key: publicKey, padding: cryptoConstants.RSA_PKCS1_OAEP_PADDING, oaepHash: 'sha256' },
-      Buffer.from(plaintext, 'utf8'),
-    ),
-  )
-}
-
 function failure(status: number, code: string, extra: Record<string, unknown> = {}): ApiError {
   const body = { error: code, message: code, ...extra }
   return status === 401 ? new AuthError(status, code, body) : new ApiError(status, code, code, body)
@@ -100,8 +89,8 @@ function fake(script: Script): { deps: SignInDeps; calls: Calls } {
       const answer = next(script.verify, 'verify')
       if (answer instanceof ApiError) throw answer
       return {
-        encrypted_key: encryptTo(body.public_key, answer.issue),
-        key_type: 'v1',
+        encrypted_key: await encryptApiKey(answer.issue, body.public_key),
+        key_type: KEY_TYPE,
         organization_id: answer.organizationId,
         account_created: answer.created ?? false,
         organization_created: answer.created ?? false,
