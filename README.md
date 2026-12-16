@@ -106,13 +106,13 @@ It checks the key with Promptless first. Without a credential it exits `1` with 
 
 ### Read, propose, revise, and check terms with promptless-terms
 
-`promptless-terms` reads your organization's term base, proposes entries for people to review on the Promptless dashboard, revises entries that are still proposed, checks your docs against its approved entries, and writes them into your Vale setup. A proposal only adds to an entry. A revision sets the fields you name, so it is how you remove a label or a source. It never approves, deletes, or changes an approved entry. It gets its credential from `promptless auth token`, so sign in once with `promptless login`.
+`promptless-terms` reads your organization's term base, proposes entries for people to review on the Promptless dashboard, revises entries, checks your docs against its approved entries, and writes them into your Vale setup. A proposal only adds to an entry that is still proposed. A revision sets the fields you name, so it is how you remove a label or a source. It never approves or deletes an entry. It revises an approved entry only with an organization admin's own API key, such as the one `promptless login` saves when an admin signs in. An organization-level key revises proposed entries only. It gets its credential from `promptless auth token`, so sign in once with `promptless login`.
 
 ```sh
 promptless-terms list --status proposed
 promptless-terms list --label login            # the entry that holds "login" as any of its labels
 cat terms.csv | promptless-terms propose --dry-run
-echo '{"sources": []}' | promptless-terms revise api-key   # set fields on a proposed entry
+echo '{"sources": []}' | promptless-terms revise api-key   # set fields on an entry
 promptless-terms undo <write-id>               # reverse a proposal write or a revision
 ```
 
