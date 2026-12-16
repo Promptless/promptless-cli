@@ -354,7 +354,7 @@ def check [files: list<string>, targets: record, tbx: string, collection: oneof<
         return {output: (run-vale $vale $config $targets.cwd $files $home null), plan: $plan}
     }
     let current = (valeconf digest $fresh) == (valeconf digest $setup.terms)
-    let config = if $current { $setup.config } else {
+    let config = if $current { $setup.path } else {
         let styles = ($work | path join team-styles)
         cp --recursive $setup.styles $styles
         rm --recursive --force ($styles | path join Terms)
@@ -406,8 +406,8 @@ export def vale-sync [
         error make {msg: "not_a_git_repo: vale-sync writes into the Vale setup of a Git repository. Run it inside the repository."}
     }
     let config_path = if $config != null {
-        if ($config | path type) != "file" { error make {msg: $"bad_arguments: There is no Vale config at ($config)."} }
-        if not (valeconf inside $config $top) { error make {msg: $"bad_arguments: ($config) is outside the repository. Pass a Vale config inside it."} }
+        if not (valeconf is-file $config) { error make {msg: $"bad_arguments: There is no Vale config at ($config)."} }
+        if not (valeconf inside (valeconf located $config | path dirname) $top) { error make {msg: $"bad_arguments: ($config) is outside the repository. Pass a Vale config inside it."} }
         $config
     } else {
         valeconf find-config $env.PWD $top
@@ -416,6 +416,11 @@ export def vale-sync [
         error make {msg: "no_vale_config: There is no Vale config (.vale.ini) in this directory, its parents in the repository, or --config. `promptless-terms lint` checks terms without one. To keep checking terms with Vale, set up Vale (https://vale.sh/docs) and run vale-sync again."}
     }
     let setup = (valeconf setup $config_path $top)
+    # Checked before the plan, as StylesPath is, so a preview says that --execute would refuse.
+    if not (valeconf inside $setup.config $top) {
+        let where = if $setup.path == $setup.config { $"The Vale config ($setup.config) is" } else { $"The Vale config ($setup.shown) is a link to ($setup.config)," }
+        error make {msg: $"config_outside_repo: ($where) outside the repository, and vale-sync writes only inside it. Add Terms to that config yourself, or pass --config with a Vale config inside this repository."}
+    }
     if $setup.state == "foreign" and ($setup.terms == null or ($setup.terms | path type) != "dir") { error make {msg: (valeconf name-taken $setup $top)} }
     let styles_path = if $setup.styles == null {
         $styles_path | default $valeconf.DEFAULT_STYLES_PATH
@@ -442,7 +447,7 @@ export def vale-sync [
     let vale = (tool vale PROMPTLESS_VALE vale_unavailable)
     let listed = do {
         cd $setup.directory
-        ^$vale --no-global $"--config=($setup.config)" ls-config | complete
+        ^$vale --no-global $"--config=($setup.path)" ls-config | complete
     }
     if $listed.exit_code != 0 {
         let reason = ($listed.stderr | default '' | ansi strip | str trim)

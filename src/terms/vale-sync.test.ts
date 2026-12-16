@@ -3,7 +3,7 @@
 // serves a TBX term base. Vale and manni are real. See test-support.ts.
 
 import assert from 'node:assert/strict'
-import { chmodSync, existsSync, mkdtempSync, readFileSync, readdirSync } from 'node:fs'
+import { chmodSync, existsSync, lstatSync, mkdtempSync, readFileSync, readdirSync, symlinkSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { after, before, describe, it } from 'node:test'
@@ -404,6 +404,44 @@ describe('promptless-terms vale-sync', () => {
         ['sdk/.vale.ini', 'promptless-terms vale-sync --config .vale.ini --dry-run'],
       ],
     )
+  })
+
+  it('refuses a config that links outside the repository in every mode, and leaves its target alone', async () => {
+    const shared = mkdtempSync(join(tmpdir(), 'shared-vale-'))
+    write(shared, '.vale.ini', CONFIG)
+    const repo = repository(NO_CONFLICTS)
+    symlinkSync(join(shared, '.vale.ini'), join(repo, '.vale.ini'))
+    git(repo, 'add', '.vale.ini')
+    git(repo, 'commit', '--quiet', '-m', 'Link the shared config')
+    const results = await Promise.all([
+      sync(['--execute'], repo),
+      sync(['--dry-run'], repo),
+      sync([], repo),
+      sync(['--check'], repo),
+      sync(['--execute', '--config', '.vale.ini'], repo),
+    ])
+
+    assert.deepEqual(
+      results.map((result) => [result.code, errorCode(result.stderr)]),
+      Array(5).fill([1, 'config_outside_repo']),
+    )
+    assert.equal(readFileSync(join(shared, '.vale.ini'), 'utf8'), CONFIG)
+    assert.deepEqual(readdirSync(shared), ['.vale.ini'])
+    assert.deepEqual(changed(repo), [])
+  })
+
+  it('edits the target of a config that links inside the repository, and resolves StylesPath from the link as Vale does', async () => {
+    const repo = repository({ 'vale/acme.ini': CONFIG, ...NO_CONFLICTS })
+    symlinkSync('vale/acme.ini', join(repo, '.vale.ini'))
+    const preview = await plan(repo)
+    const written = await sync(['--execute'], repo)
+
+    assert.deepEqual([(preview as unknown as { config: string }).config, preview.config_changes.length], ['.vale.ini', 1])
+    assert.equal(written.code, 0, written.stderr)
+    assert.ok(lstatSync(join(repo, '.vale.ini')).isSymbolicLink())
+    assert.equal(readFileSync(join(repo, 'vale/acme.ini'), 'utf8'), CONFIG.replace('BasedOnStyles = Vale, Acme\n', 'BasedOnStyles = Vale, Acme, Terms\n'))
+    assert.ok(existsSync(join(repo, 'styles/Terms/Casing.yml')))
+    assert.equal((await plan(repo)).current, true)
   })
 
   it('keeps the comments, order, and repeated keys of your config, and edits it once', async () => {

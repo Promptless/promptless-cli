@@ -27,6 +27,19 @@ export def real [path: string]: nothing -> string {
     [($existing | path expand)] | append $rest | path join
 }
 
+# `path` as an absolute path with the symbolic links of its directories resolved, but not a link
+# it ends in. For a config that is a link, it is the path Vale reads, and Vale resolves the
+# config's StylesPath from its directory.
+export def located [path: string]: nothing -> string {
+    let absolute = ($path | path expand --no-symlink)
+    real ($absolute | path dirname) | path join ($absolute | path basename)
+}
+
+# Whether `path` is a file, or a symbolic link to one, as Vale reads a config from either.
+export def is-file [path: string]: nothing -> bool {
+    ($path | path exists) and ($path | path expand | path type) == "file"
+}
+
 # Whether `path` is `root` or inside it.
 export def inside [path: string, root: string]: nothing -> bool {
     let path = (real $path)
@@ -53,7 +66,7 @@ export def find-config [start: string, top: string]: nothing -> oneof<string, no
     loop {
         for name in $CONFIG_NAMES {
             let candidate = ($directory | path join $name)
-            if ($candidate | path type) == "file" { return $candidate }
+            if (is-file $candidate) { return $candidate }
         }
         if $directory == $top or not (inside $directory $top) { return null }
         $directory = ($directory | path dirname)
@@ -99,13 +112,17 @@ export def styles-of [value: string]: nothing -> list<string> {
 }
 
 # The repository's Vale setup as lint and vale-sync see it, from the config at `config` in the
-# repository `top`: the config, its directory, its text and lines, the StylesPath it names (as an
-# absolute path, or null), the Terms directory under it, the vale-sync marker there, and the
-# state of the Terms style: `synced` (vale-sync wrote it), `foreign` (the team's own style or
-# package is named Terms), or `missing`.
+# repository `top`: the config file to read and write, with every link resolved; path, the config
+# as Vale is given it, which is the link when the config is one; its directory, where Vale runs
+# and resolves StylesPath; path as shown from the top of the repository; its text and lines; the
+# StylesPath it names (as an absolute path, or null), the Terms directory under it, the vale-sync
+# marker there, and the state of the Terms style: `synced` (vale-sync wrote it), `foreign` (the
+# team's own style or package is named Terms), or `missing`.
 export def setup [config: string, top: string]: nothing -> record {
+    let path = (located $config)
     let config = (real $config)
-    let directory = ($config | path dirname)
+    let directory = ($path | path dirname)
+    let parent = (relative $top $directory)
     let text = (open --raw $config)
     let rows = (ini $text)
     let declared = ($rows | where section == null and key == "StylesPath").0?.value?
@@ -123,8 +140,9 @@ export def setup [config: string, top: string]: nothing -> record {
     }
     {
         config: $config
+        path: $path
         directory: $directory
-        shown: (relative $top $config)
+        shown: (if $parent == "." { $path | path basename } else { $parent | path join ($path | path basename) })
         text: $text
         rows: $rows
         styles: $styles

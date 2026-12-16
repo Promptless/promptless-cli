@@ -398,7 +398,9 @@ options:
   --allow-conflicts     Write even when one of your rules contradicts an entry
   --config <path>       The Vale config to use. Defaults to the one Vale finds from the working
                         directory: the nearest .vale.ini, or another name Vale reads, such as
-                        _vale.ini, up to the top of the repository.
+                        _vale.ini, up to the top of the repository. A config that is a link
+                        works when its target is inside the repository; vale-sync edits the
+                        target and resolves StylesPath from the link's directory, as Vale does.
   --styles-path <dir>   The StylesPath to add, relative to the config, when the config names
                         none. Defaults to .vale/styles.
   --collection <repo>   The doc collection the repository is, as in \`promptless-terms lint\`.
@@ -477,6 +479,8 @@ exit codes:
         terms_conflicts            a rule of yours contradicts an entry: see --dry-run, or pass
                                    --allow-conflicts
         styles_path_outside_repo   StylesPath is outside the repository: point it inside
+        config_outside_repo        your Vale config is a link to a file outside the repository:
+                                   edit that config yourself, or pass --config with one inside
         not_a_git_repo             vale-sync writes only inside a Git repository
       and the codes \`promptless-terms lint\` lists
   2   usage error
