@@ -1,6 +1,7 @@
+import { Aes256Gcm, CipherSuite, HkdfSha256 } from '@hpke/core'
+import { XWing } from '@hpke/hybridkem-x-wing'
 import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
-import { constants, createPublicKey, publicEncrypt } from 'node:crypto'
 import { mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { createServer } from 'node:http'
 import type { AddressInfo } from 'node:net'
@@ -15,6 +16,17 @@ const IDENTITY = {
   email: 'test@example.com',
   organization_id: 'org_expected',
   organization_name: 'Test organization',
+}
+
+// Seal `plaintext` to the CLI's public key the way the runtime does for key type v2.
+async function sealFor(publicKeyB64u: string, plaintext: string): Promise<string> {
+  const suite = new CipherSuite({ kem: new XWing(), kdf: new HkdfSha256(), aead: new Aes256Gcm() })
+  const recipientPublicKey = await suite.kem.deserializePublicKey(
+    Uint8Array.from(Buffer.from(publicKeyB64u, 'base64url')),
+  )
+  const info = new TextEncoder().encode('Promptless CLI v2')
+  const sealed = await suite.seal({ recipientPublicKey, info }, new TextEncoder().encode(plaintext))
+  return Buffer.concat([Buffer.from(sealed.enc), Buffer.from(sealed.ct)]).toString('base64url')
 }
 
 interface LoginScenario {
@@ -81,21 +93,12 @@ async function runLogin(scenario: LoginScenario) {
     assert.equal(authUrl.pathname, '/cli/auth')
     assert.equal(authUrl.searchParams.get('intent'), 'setup')
     assert.equal(authUrl.searchParams.get('org_id'), 'org_expected')
-    const publicKey = createPublicKey({
-      key: Buffer.from(authUrl.searchParams.get('public_key')!, 'base64url'),
-      type: 'spki',
-      format: 'der',
-    })
     const payload = scenario.cancel
       ? { state: authUrl.searchParams.get('state'), error: 'user_cancelled', error_description: 'Cancelled' }
       : {
           state: authUrl.searchParams.get('state'),
-          key_type: 'v1',
-          encrypted_key: publicEncrypt({
-            key: publicKey,
-            padding: constants.RSA_PKCS1_OAEP_PADDING,
-            oaepHash: 'sha256',
-          }, Buffer.from(NEW_KEY)).toString('base64url'),
+          key_type: authUrl.searchParams.get('key_type'),
+          encrypted_key: await sealFor(authUrl.searchParams.get('public_key')!, NEW_KEY),
         }
     const callback = await fetch(authUrl.searchParams.get('redirect_uri')!, {
       method: 'POST',
