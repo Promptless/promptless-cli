@@ -459,7 +459,7 @@ def check-with-config [group: record, targets: record, fresh: string, entries: t
     let sync = (sync-commands $setup $own)
     let accepted = (valeconf vocabulary-conflicts $entries $setup.styles (vocabularies-of (resolved-config $vale $setup)) $top
         | where code == vocab_accepts_avoided_term
-        | each {|conflict| {code: $conflict.code, message: $conflict.message, next: $sync.preview} })
+        | each {|conflict| {code: $conflict.code, message: $"With your Vale config ($setup.shown), ($conflict.message)", next: $sync.preview} })
     let current = (valeconf digest $fresh) == (valeconf digest $setup.terms)
     let config = if $current { $setup.path } else {
         let styles = ($work | path join styles)

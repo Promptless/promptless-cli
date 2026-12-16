@@ -418,6 +418,32 @@ describe('promptless-terms lint with your Vale setup', () => {
     assert.equal(runSummary(result.stderr).mode, 'vale_config')
   })
 
+  it('warns once for each Vale config whose vocabulary accepts a term to avoid, when configs share that vocabulary', async () => {
+    const config = 'StylesPath = ../styles\nVocab = Acme\n\n[*.md]\nBasedOnStyles = Vale\n'
+    const repo = repository({ 'docs/.vale.ini': config, 'site/.vale.ini': config, 'styles/config/vocabularies/Acme/accept.txt': 'login\n' })
+    const docs = await api.run(['vale-sync', '--execute'], join(repo, 'docs'))
+    const site = await api.run(['vale-sync', '--execute'], join(repo, 'site'))
+    git(repo, 'add', '.')
+    git(repo, 'commit', '--quiet', '-m', 'Sync')
+    git(repo, 'switch', '--quiet', '-c', 'change')
+    write(repo, 'docs/guide.md', '# Guide\n\nPlease login first.\n')
+    write(repo, 'site/index.md', '# Site\n\nPlease login first.\n')
+    const result = await run(['--base', 'main'], repo)
+
+    assert.deepEqual([docs.code, site.code, result.code], [0, 0, 0], docs.stderr + site.stderr + result.stderr)
+    const found = warnings(result.stderr)
+    assert.deepEqual(
+      [found.map((warning) => [warning.code, warning.next]), new Set(found.map((warning) => warning.message)).size],
+      [
+        [
+          ['vocab_accepts_avoided_term', 'promptless-terms vale-sync --config docs/.vale.ini --dry-run'],
+          ['vocab_accepts_avoided_term', 'promptless-terms vale-sync --config site/.vale.ini --dry-run'],
+        ],
+        2,
+      ],
+    )
+  })
+
   it('makes the vale-sync preview the next step when your vocabulary accepts a term to avoid, rather than a vale run that hides it', async () => {
     const config = 'StylesPath = styles\nVocab = Acme\n\n[*.md]\nBasedOnStyles = Vale\n'
     const repo = repository({
