@@ -382,6 +382,24 @@ describe('promptless-terms lint with your Vale setup', () => {
     )
   })
 
+  it('leaves out the note to set up Vale when other changed files have a Vale config', async () => {
+    const repo = repository({ 'docs/.vale.ini': 'StylesPath = styles\n\n[*.md]\nBasedOnStyles = Vale\n', 'docs/styles/.gitkeep': '' })
+    const synced = await api.run(['vale-sync', '--execute'], join(repo, 'docs'))
+    git(repo, 'add', '.')
+    git(repo, 'commit', '--quiet', '-m', 'Sync')
+    git(repo, 'switch', '--quiet', '-c', 'change')
+    write(repo, 'notes/todo.md', '# To do\n\nPlease login first.\n')
+    const alone = await run(['--base', 'main'], repo)
+    write(repo, 'docs/guide.md', '# Guide\n\nPlease login first.\n')
+    const mixed = await run(['--base', 'main'], repo)
+    const notes = (stderr: string) => stderr.split('\n').filter((line) => line.startsWith('promptless-terms lint: '))
+
+    assert.equal(synced.code, 0, synced.stderr)
+    // Each report is the line that says what lint checked and one note on what to do next.
+    assert.deepEqual([notes(alone.stderr).length, notes(mixed.stderr).length], [2, 2], alone.stderr + mixed.stderr)
+    assert.notDeepEqual(notes(alone.stderr)[1], notes(mixed.stderr)[1])
+  })
+
   it('quotes a Vale config path with a space in the commands it names', async () => {
     const repo = repository({ "user's guide/.vale.ini": 'StylesPath = styles\n\n[*.md]\nBasedOnStyles = Vale\n', "user's guide/styles/.gitkeep": '' })
     git(repo, 'switch', '--quiet', '-c', 'change')

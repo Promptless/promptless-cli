@@ -410,9 +410,11 @@ export def lint-run [
         [(if $errors > 0 { count $errors 'error' }) (if $warnings > 0 { count $warnings 'warning' })] | compact | str join ", "
     }
     let described = (describe-groups $groups)
+    # The note on files under no Vale config says to set Vale up, so it is left out once a file has one.
+    let noted = if ($groups | any {|group| $group.setup != null }) { $groups | where setup != null } else { $groups }
     {
         alerts: $alerts
-        report: ([$"checked ($checked) against (count $entries 'approved term') for ($scope)($setup_used): ($found_text)."] | append ($groups | each {|group| $group.plan.next_note } | compact | uniq))
+        report: ([$"checked ($checked) against (count $entries 'approved term') for ($scope)($setup_used): ($found_text)."] | append ($noted | each {|group| $group.plan.next_note } | compact | uniq))
         warnings: ($groups | each {|group| $group.plan.warnings } | flatten)
         summary: ($summary | merge {terms: $described.terms, next: $described.next, configs: $described.configs, alerts: ($alerts | length), errors: $errors})
     }
