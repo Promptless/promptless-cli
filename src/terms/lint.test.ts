@@ -382,6 +382,26 @@ describe('promptless-terms lint with your Vale setup', () => {
     )
   })
 
+  it("warns when your vocabulary accepts a term to avoid, which Vale then never reports", async () => {
+    const repo = repository({
+      '.vale.ini': 'StylesPath = styles\nVocab = Acme\n\n[*.md]\nBasedOnStyles = Vale\n',
+      'styles/config/vocabularies/Acme/accept.txt': 'Acme\nlogin\n',
+    })
+    const synced = await api.run(['vale-sync', '--execute'], repo)
+    git(repo, 'switch', '--quiet', '-c', 'change')
+    write(repo, 'docs/guide.md', '# Guide\n\nPlease login with your api key.\n')
+    const result = await run(['--base', 'main'], repo)
+
+    assert.equal(synced.code, 0, synced.stderr)
+    assert.equal(result.code, 3, result.stderr)
+    assert.deepEqual(summary(alerts(result.stdout)), ['docs/guide.md:3 Terms.Casing api key'])
+    assert.deepEqual(
+      warnings(result.stderr).map((warning) => [warning.code, warning.next]),
+      [['vocab_accepts_avoided_term', 'promptless-terms vale-sync --dry-run']],
+    )
+    assert.equal(runSummary(result.stderr).mode, 'vale_config')
+  })
+
   it('suggests vale-sync without asking to write on a terminal', async () => {
     const repo = valeRepository()
     const result = await api.runInTerminal(['lint', '--base', 'main'], repo, [['[y/N]', 'n']])

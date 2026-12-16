@@ -421,6 +421,18 @@ export def overlaps [entries: table, styles: string, names: list<string>, vocabu
             }
         }
     }
+    $conflicts = ($conflicts | append (vocabulary-conflicts $entries $styles $vocabularies $top))
+    let ordered = ($conflicts | each {|conflict| {code: $conflict.code, blocks: $conflict.blocks} | merge ($conflict | reject code blocks) })
+    {conflicts: $ordered, proposable: $proposable, not_compared: {rules: $skipped, files: $skipped_files}}
+}
+
+# The findings of the vocabularies `vocabularies` under the StylesPath `styles` against the term
+# base's `entries`: vocab_accepts_avoided_term and vocab_casing_differs for accept.txt, and
+# contradicting_rule for reject.txt, each with code, blocks, rule, file (relative to `top`),
+# line, term, term_base, and message.
+export def vocabulary-conflicts [entries: table, styles: string, vocabularies: list<string>, top: string]: nothing -> list<record> {
+    let index = (term-index $entries)
+    mut found = []
     for vocabulary in ($vocabularies | uniq) {
         let directory = ($styles | path join config vocabularies $vocabulary)
         for kind in [accept reject] {
@@ -436,27 +448,26 @@ export def overlaps [entries: table, styles: string, names: list<string>, vocabu
                 if $kind == accept {
                     let avoided = ($index | where lower == $lower and role == avoid).0?
                     if $avoided != null {
-                        $conflicts = ($conflicts | append ($base | merge {code: vocab_accepts_avoided_term, blocks: false, term_base: (term-base $avoided.entry $avoided.term)
+                        $found = ($found | append ($base | merge {code: vocab_accepts_avoided_term, blocks: false, term_base: (term-base $avoided.entry $avoided.term)
                             message: $"'($term)' is in ($at), so Vale never reports it as a term to avoid, though the entry ($avoided.entry.term_id) says to use '($avoided.entry.label)'. Remove that line."}))
                         continue
                     }
                     let approved = ($index | where lower == $lower and role == approved).0?
                     if $approved != null and $approved.term != $term {
-                        $conflicts = ($conflicts | append ($base | merge {code: vocab_casing_differs, blocks: false, term_base: (term-base $approved.entry null)
+                        $found = ($found | append ($base | merge {code: vocab_casing_differs, blocks: false, term_base: (term-base $approved.entry null)
                             message: $"($at) accepts '($term)', and the entry ($approved.entry.term_id) writes '($approved.term)', so Vale.Terms and Terms.Casing give different answers. Change that line to '($approved.term)', or propose the change with `promptless-terms propose`."}))
                     }
                 } else {
                     let approved = (approved-matches $index $term true).0?
                     if $approved != null {
-                        $conflicts = ($conflicts | append ($base | merge {code: contradicting_rule, blocks: true, term_base: (term-base $approved.entry null)
+                        $found = ($found | append ($base | merge {code: contradicting_rule, blocks: true, term_base: (term-base $approved.entry null)
                             message: $"'($term)' is in ($at), so Vale.Avoid flags it, and the entry ($approved.entry.term_id) approves '($approved.term)'. ($DECIDE)"}))
                     }
                 }
             }
         }
     }
-    let ordered = ($conflicts | each {|conflict| {code: $conflict.code, blocks: $conflict.blocks} | merge ($conflict | reject code blocks) })
-    {conflicts: $ordered, proposable: $proposable, not_compared: {rules: $skipped, files: $skipped_files}}
+    $found
 }
 
 # Older markers can verify only the whole set. Never infer ownership from a filename.

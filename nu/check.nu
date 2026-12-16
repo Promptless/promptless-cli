@@ -366,10 +366,11 @@ export def lint-run [
         return ($empty | insert report [$NO_APPROVED])
     }
     let collection = (choose-collection $given_collection $targets.repo $tbx)
-    let entries = ($tbx | valeconf tbx-entries $collection | length)
+    let entry_rows = ($tbx | valeconf tbx-entries $collection)
+    let entries = ($entry_rows | length)
     let work = (mktemp --directory --tmpdir "promptless-terms-lint.XXXXXX")
     let result = try {
-        check $groups $targets $tbx $collection $own $work
+        check $groups $targets $tbx $collection $entry_rows $top $own $work
     } catch {|error|
         rm --recursive --force $work
         error make {msg: $error.msg}
@@ -406,9 +407,10 @@ export def lint-run [
 
 # Render the term base once, and run Vale on the files of each of `groups`: once with lint's own
 # config for every file of a standalone group, and once with the team's config for each group
-# with a synced Terms style. Returns {output, groups}, with each group's plan as it ran, or null
-# when no entry applies to `collection`.
-def check [groups: table, targets: record, tbx: string, collection: oneof<string, nothing>, own: oneof<string, nothing>, work: string]: nothing -> oneof<record, nothing> {
+# with a synced Terms style. `entries` are the term base's entries for `collection`, and `top`
+# the repository. Returns {output, groups}, with each group's plan as it ran, or null when no
+# entry applies to `collection`.
+def check [groups: table, targets: record, tbx: string, collection: oneof<string, nothing>, entries: table, top: string, own: oneof<string, nothing>, work: string]: nothing -> oneof<record, nothing> {
     let fresh = (render $tbx $collection $work (tool manni PROMPTLESS_MANNI manni_unavailable))
     if $fresh == null { return null }
     let vale = (tool vale PROMPTLESS_VALE vale_unavailable)
@@ -426,7 +428,7 @@ def check [groups: table, targets: record, tbx: string, collection: oneof<string
             $checked = ($checked | append $group.item)
             continue
         }
-        let ran = (check-with-config $group.item $targets $fresh $vale $home $own ($work | path join $"team-($group.index)"))
+        let ran = (check-with-config $group.item $targets $fresh $entries $top $vale $home $own ($work | path join $"team-($group.index)"))
         $output = ($output | merge $ran.output)
         $checked = ($checked | append ($group.item | merge {plan: $ran.plan}))
     }
@@ -435,10 +437,15 @@ def check [groups: table, targets: record, tbx: string, collection: oneof<string
 
 # Run Vale with the team's config on the files of `group`, which has a synced Terms style. A
 # synced style older than the fresh render in `fresh` is checked from a copy of the StylesPath in
-# `work` that holds the fresh render, and the plan gains the terms_style_stale warning. Returns
-# {output, plan}.
-def check-with-config [group: record, targets: record, fresh: string, vale: string, home: string, own: oneof<string, nothing>, work: string]: nothing -> record {
+# `work` that holds the fresh render, and the plan gains the terms_style_stale warning. The plan
+# also gains a vocab_accepts_avoided_term warning for each term to avoid in `entries` that the
+# config's vocabularies accept, which Vale then never reports. Returns {output, plan}.
+def check-with-config [group: record, targets: record, fresh: string, entries: table, top: string, vale: string, home: string, own: oneof<string, nothing>, work: string]: nothing -> record {
     let setup = $group.setup
+    let sync = (sync-commands $setup $own)
+    let accepted = (valeconf vocabulary-conflicts $entries $setup.styles (vocabularies-of (resolved-config $vale $setup)) $top
+        | where code == vocab_accepts_avoided_term
+        | each {|conflict| {code: $conflict.code, message: $conflict.message, next: $sync.preview} })
     let current = (valeconf digest $fresh) == (valeconf digest $setup.terms)
     let config = if $current { $setup.path } else {
         let styles = ($work | path join styles)
@@ -460,7 +467,6 @@ def check-with-config [group: record, targets: record, fresh: string, vale: stri
         | each {|found| {($named | where vale == $found.vale).0.file: $found.found} }
         | reduce --fold {} {|found, all| $all | merge $found })
     let plan = if $current { $group.plan } else {
-        let sync = (sync-commands $setup $own)
         $group.plan | merge {
             terms: fresh_render
             next: $sync.preview
@@ -472,7 +478,26 @@ def check-with-config [group: record, targets: record, fresh: string, vale: stri
             }]
         }
     }
-    {output: $output, plan: $plan}
+    {output: $output, plan: ($plan | merge {warnings: ($plan.warnings | append $accepted)})}
+}
+
+# The config of `setup` as Vale reads it, from `vale ls-config` with the Vale binary `vale`,
+# which includes the sections and vocabularies of packages.
+def resolved-config [vale: string, setup: record]: nothing -> record {
+    let listed = do {
+        cd $setup.directory
+        ^$vale --no-global $"--config=($setup.path)" ls-config | complete
+    }
+    if $listed.exit_code != 0 {
+        let reason = ($listed.stderr | default '' | ansi strip | str trim)
+        error make {msg: $"vale_failed: Vale could not read ($setup.shown). When it names styles, packages, or vocabularies that aren't there yet, run `vale sync` first. Vale said: ($reason)"}
+    }
+    $listed.stdout | from json
+}
+
+# The vocabularies a config Vale resolved uses, in every section.
+def vocabularies-of [resolved: record]: nothing -> list<string> {
+    $resolved.Vocab? | default [] | append ($resolved.SVocab? | default {} | values | flatten)
 }
 
 # Preview by default, including for callers of the Nushell module.
@@ -533,15 +558,7 @@ export def vale-sync [
     }
 
     let vale = (tool vale PROMPTLESS_VALE vale_unavailable)
-    let listed = do {
-        cd $setup.directory
-        ^$vale --no-global $"--config=($setup.path)" ls-config | complete
-    }
-    if $listed.exit_code != 0 {
-        let reason = ($listed.stderr | default '' | ansi strip | str trim)
-        error make {msg: $"vale_failed: Vale could not read ($setup.shown). When it names styles, packages, or vocabularies that aren't there yet, run `vale sync` first. Vale said: ($reason)"}
-    }
-    let resolved = ($listed.stdout | from json)
+    let resolved = (resolved-config $vale $setup)
 
     let tbx = (approved-tbx)
     let chosen = (choose-collection $collection $top $tbx)
@@ -679,8 +696,7 @@ def sync-plan [
         | append ($resolved.GBaseStyles? | default [])
         | append ($resolved.SBaseStyles? | default {} | values | flatten))
     let names = if $foreign { $names | append Terms } else { $names }
-    let vocabularies = ($resolved.Vocab? | default [] | append ($resolved.SVocab? | default {} | values | flatten))
-    let overlaps = (valeconf overlaps $entries $styles $names $vocabularies $top $generated)
+    let overlaps = (valeconf overlaps $entries $styles $names (vocabularies-of $resolved) $top $generated)
     let deleted = if ($overlaps.proposable | is-empty) { [] } else {
         (call (credential) GET "/term-deletions").deleted
     }

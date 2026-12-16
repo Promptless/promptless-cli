@@ -129,7 +129,7 @@ It reports each place the branch's added or changed lines use a term to avoid, a
 lint renders the approved entries into a Vale style named `Terms` with [manni](https://github.com/hawkeyexl/manni), and checks the files with [Vale](https://vale.sh). It checks each file with its nearest Vale config, the one `vale` finds when you run it from the file's directory, so in a repository with several configs, such as `docs/.vale.ini` and `site/.vale.ini`, each file is checked with its own. What lint does with a config depends on it:
 
 - **No Vale config:** Vale applies the `Terms` style alone, in a temporary directory. lint writes nothing into your repository.
-- **A Vale config with the `Terms` style `vale-sync` writes:** lint runs Vale with your config and reports the `Terms` alerts, so your formats, globs, ignored files, and `Terms` levels such as `Terms.Deprecated = error` apply. When that style differs from the term base, lint checks with the current entries and says so.
+- **A Vale config with the `Terms` style `vale-sync` writes:** lint runs Vale with your config and reports the `Terms` alerts, so your formats, globs, ignored files, and `Terms` levels such as `Terms.Deprecated = error` apply. When that style differs from the term base, lint checks with the current entries and says so. When your vocabulary's `accept.txt` holds a term to avoid, which Vale then never reports, lint says so too.
 - **A Vale config without the `Terms` style:** Vale applies the `Terms` style alone, and lint suggests `vale-sync`.
 - **Your own style named `Terms`:** Vale applies the `Terms` style alone, and lint says why.
 

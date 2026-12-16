@@ -322,6 +322,8 @@ output:
                                    vale-sync --execute
           terms_style_name_taken   your own Vale style is named Terms, so lint checked without
                                    your config: rename your style
+          vocab_accepts_avoided_term   a term to avoid is in your accept.txt, so Vale, with your
+                                   config, never reports it: remove it from accept.txt
     promptless-summary: {"mode", "config", "terms", "collection", "entries", "files", "lines",
                          "alerts", "errors", "next", "configs"}
         The last line. configs has one {"config", "mode", "terms", "files"} for each Vale
