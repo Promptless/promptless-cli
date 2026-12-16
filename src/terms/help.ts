@@ -255,8 +255,10 @@ After the alerts, lint says what it checked, such as how many approved terms for
 collection, and what to do next.
 
 manni renders the approved entries into a Vale style named Terms, and Vale checks your files
-with it. lint reads your repository's Vale setup, from the Vale config Vale finds from the
-working directory:
+with it. lint checks each file with its nearest Vale config, the first .vale.ini, or another
+name Vale reads, in the file's directory or a parent up to the top of the repository, as \`vale\`
+run from that directory finds it. In a repository with several configs, such as
+docs/.vale.ini and site/.vale.ini, lint runs Vale once for each, on that config's files:
   - No Vale config: Vale applies the Terms style alone, in a temporary directory. lint writes
     nothing into your repository.
   - A Vale config with the Terms style \`promptless-terms vale-sync\` writes: lint runs Vale
@@ -311,7 +313,8 @@ output:
   agents, stderr also has these lines:
     promptless-warning: {"code", "message", "next"}
         A condition that changed how lint ran. next is a command that writes nothing, or null
-        when a person decides. The codes:
+        when a person decides. A warning about a Vale config names it, and each config gets its
+        own. The codes:
           terms_style_not_synced   your Vale config has no Terms style, so lint checked without
                                    it: run vale-sync --execute
           terms_style_stale        the Terms style in your Vale setup differs from the term
@@ -320,13 +323,18 @@ output:
           terms_style_name_taken   your own Vale style is named Terms, so lint checked without
                                    your config: rename your style
     promptless-summary: {"mode", "config", "terms", "collection", "entries", "files", "lines",
-                         "alerts", "errors", "next"}
-        The last line. mode is vale_config (Vale ran with your config) or standalone (Vale
-        applied the Terms style alone). config is your Vale config, or null. terms is synced,
-        fresh_render (your Terms style differs from the term base), or standalone. entries is
-        the number of approved entries for the collection. lines is the number of changed
-        lines, or null when lint checked whole files. next is the next step, as a command that
-        writes nothing, or null.
+                         "alerts", "errors", "next", "configs"}
+        The last line. configs has one {"config", "mode", "terms", "files"} for each Vale
+        config lint checked files with, ordered by path, and one with config null for the
+        files under no config; files is how many files it checked. mode is vale_config (Vale
+        ran with your config) or standalone (Vale applied the Terms style alone). config is
+        your Vale config, or null. terms is synced, fresh_render (your Terms style differs
+        from the term base), or standalone. The top-level mode, config, and terms are those of
+        the one entry in configs. When configs has several, mode and terms are the value they
+        share, or mixed, and config is null. entries is the number of approved entries for the
+        collection. lines is the number of changed lines, or null when lint checked whole
+        files. next is the next step, as a command that writes nothing, or null: with several
+        configs, that of the first one with a warning.
 
 Vale and manni:
   lint uses \`vale\` on PATH when it is version 3.23.0 or later, and otherwise downloads Vale

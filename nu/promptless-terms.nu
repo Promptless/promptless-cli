@@ -116,9 +116,9 @@ def detect [text: string]: nothing -> string {
 }
 
 # Check files against the term base's approved entries, as Promptless's agents do: manni renders
-# them into a Vale style named Terms, and Vale applies it. In a repository whose Vale config has
-# the Terms style `vale-sync` writes, Vale runs with that config and lint keeps the Terms alerts;
-# otherwise Vale applies the Terms style alone. Returns one row per alert: file, line, column,
+# them into a Vale style named Terms, and Vale applies it. Each file is checked with its nearest
+# Vale config: when that config has the Terms style `vale-sync` writes, Vale runs with it and
+# lint keeps the Terms alerts; otherwise Vale applies the Terms style alone. Returns one row per alert: file, line, column,
 # severity, check, message, and match. Notes on what was checked and what to do next go to
 # stderr. Vale and manni come from PROMPTLESS_VALE and PROMPTLESS_MANNI, else from PATH; run as
 # the promptless-terms command, lint finds or downloads each once it needs it.

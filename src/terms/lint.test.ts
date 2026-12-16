@@ -101,6 +101,7 @@ describe('promptless-terms lint', () => {
       alerts: 2,
       errors: 1,
       next: 'promptless-terms vale-sync --help',
+      configs: [{ config: null, mode: 'standalone', terms: 'standalone', files: 2 }],
     })
   })
 
@@ -311,6 +312,74 @@ describe('promptless-terms lint with your Vale setup', () => {
     const result = await run(['--base', 'main'], repo, { FAKE_SIGNED_OUT: '1' })
 
     assert.deepEqual([result.code, errorCode(result.stderr)], [1, 'not_logged_in'])
+  })
+
+  it("checks each changed file with its nearest Vale config, and a file under none with the term base alone", async () => {
+    const config = (level: string) => `StylesPath = styles\n\n[*.md]\nBasedOnStyles = Vale\nTerms.Deprecated = ${level}\n`
+    const repo = repository({
+      'docs/.vale.ini': config('error'),
+      'docs/styles/.gitkeep': '',
+      'site/.vale.ini': config('suggestion'),
+      'site/styles/.gitkeep': '',
+    })
+    const docs = await api.run(['vale-sync', '--execute'], join(repo, 'docs'))
+    const site = await api.run(['vale-sync', '--execute'], join(repo, 'site'))
+    git(repo, 'add', '.')
+    git(repo, 'commit', '--quiet', '-m', 'Sync')
+    git(repo, 'switch', '--quiet', '-c', 'change')
+    for (const page of ['docs/guide.md', 'site/index.md', 'notes/todo.md']) write(repo, page, '# Page\n\nPlease login first.\n')
+    const result = await run(['--base', 'main'], repo)
+
+    assert.deepEqual([docs.code, site.code], [0, 0], docs.stderr + site.stderr)
+    assert.equal(result.code, 3, result.stderr)
+    // Each config's level for Terms.Deprecated applies to its own files, and Terms' own level to the rest.
+    assert.deepEqual(
+      alerts(result.stdout).map((alert) => [alert.file, alert.check, alert.severity]),
+      [
+        ['docs/guide.md', 'Terms.Deprecated', 'error'],
+        ['notes/todo.md', 'Terms.Deprecated', 'warning'],
+        ['site/index.md', 'Terms.Deprecated', 'suggestion'],
+      ],
+    )
+    assert.deepEqual(warnings(result.stderr), [])
+    const { mode, config: shown, terms, configs, next } = runSummary(result.stderr)
+    assert.deepEqual(
+      { mode, config: shown, terms, configs, next },
+      {
+        mode: 'mixed',
+        config: null,
+        terms: 'mixed',
+        configs: [
+          { config: 'docs/.vale.ini', mode: 'vale_config', terms: 'synced', files: 1 },
+          { config: 'site/.vale.ini', mode: 'vale_config', terms: 'synced', files: 1 },
+          { config: null, mode: 'standalone', terms: 'standalone', files: 1 },
+        ],
+        next: 'cd docs && vale .',
+      },
+    )
+  })
+
+  it('warns for each Vale config without the Terms style, naming it in the vale-sync command to run', async () => {
+    const config = 'StylesPath = styles\n\n[*.md]\nBasedOnStyles = Vale\n'
+    const repo = repository({ 'docs/.vale.ini': config, 'docs/styles/.gitkeep': '', 'site/.vale.ini': config, 'site/styles/.gitkeep': '' })
+    const synced = await api.run(['vale-sync', '--execute'], join(repo, 'docs'))
+    git(repo, 'switch', '--quiet', '-c', 'change')
+    write(repo, 'docs/guide.md', '# Guide\n\nPlease login first.\n')
+    write(repo, 'site/index.md', '# Site\n\nPlease login first.\n')
+    const result = await run(['--base', 'main'], repo)
+
+    assert.equal(synced.code, 0, synced.stderr)
+    assert.equal(result.code, 0, result.stderr)
+    assert.deepEqual(summary(alerts(result.stdout)), ['docs/guide.md:3 Terms.Deprecated login', 'site/index.md:3 Terms.Deprecated login'])
+    assert.deepEqual(
+      warnings(result.stderr).map((warning) => [warning.code, warning.next]),
+      [['terms_style_not_synced', 'promptless-terms vale-sync --config site/.vale.ini --dry-run']],
+    )
+    const found = runSummary(result.stderr)
+    assert.deepEqual(
+      [found.mode, found.terms, found.next, (found.configs as { mode: string }[]).map((group) => group.mode)],
+      ['mixed', 'mixed', 'promptless-terms vale-sync --config site/.vale.ini --dry-run', ['vale_config', 'standalone']],
+    )
   })
 
   it('suggests vale-sync without asking to write on a terminal', async () => {

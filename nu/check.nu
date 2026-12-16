@@ -215,10 +215,20 @@ def changed-lines [files: list<string>, changed: table, cwd: string]: nothing ->
     } | append 0 | math sum
 }
 
-# How lint runs with the repository's Vale setup, or null for none: mode (vale_config or
-# standalone), terms (synced or standalone), next (the next step as a command) and next_note (as
-# a sentence), and the warnings that say why lint ran without the team's config.
-def lint-plan [setup: oneof<record, nothing>, top: string]: nothing -> record {
+# The vale-sync commands for the config `setup`, as {preview, execute}: plain when vale-sync finds
+# that config from the working directory itself, which `own` is, and with --config otherwise.
+def sync-commands [setup: record, own: oneof<string, nothing>]: nothing -> record {
+    let config = if $own != null and (valeconf located $own) == $setup.path { "" } else {
+        $" --config (valeconf relative-located $env.PWD $setup.path)"
+    }
+    {preview: $"promptless-terms vale-sync($config) --dry-run", execute: $"promptless-terms vale-sync($config) --execute"}
+}
+
+# How lint runs with one Vale setup, or null for none: mode (vale_config or standalone), terms
+# (synced or standalone), next (the next step as a command) and next_note (as a sentence), and
+# the warnings that say why lint ran without the team's config. `own` is the config vale-sync and
+# Vale find from the working directory, which the commands in next and the warnings need not name.
+def lint-plan [setup: oneof<record, nothing>, top: string, own: oneof<string, nothing>]: nothing -> record {
     if $setup == null {
         return {
             mode: standalone
@@ -228,6 +238,7 @@ def lint-plan [setup: oneof<record, nothing>, top: string]: nothing -> record {
             warnings: []
         }
     }
+    let sync = (sync-commands $setup $own)
     # A synced style no section applies checks nothing, so lint runs as for a missing one.
     let state = if $setup.state == "synced" and not (valeconf applies-terms $setup) { "missing" } else { $setup.state }
     match $state {
@@ -235,7 +246,7 @@ def lint-plan [setup: oneof<record, nothing>, top: string]: nothing -> record {
             {
                 mode: vale_config
                 terms: synced
-                next: "vale ."
+                next: (if $own != null and (valeconf located $own) == $setup.path { "vale ." } else { $"cd (valeconf relative $env.PWD $setup.directory) && vale ." })
                 next_note: "your Vale setup applies the Terms style, so `vale` checks these terms in your editor and in CI too."
                 warnings: []
             }
@@ -254,15 +265,55 @@ def lint-plan [setup: oneof<record, nothing>, top: string]: nothing -> record {
             {
                 mode: standalone
                 terms: standalone
-                next: "promptless-terms vale-sync --dry-run"
+                next: $sync.preview
                 next_note: null
                 warnings: [{
                     code: terms_style_not_synced
-                    message: $"This repository has a Vale config \(($setup.shown)) without the Terms style, so lint checked the term base alone, without your Vale config. Add your term base to your Vale setup, so `vale`, your editor, and CI check it: run `promptless-terms vale-sync --dry-run` to see the change, then `promptless-terms vale-sync --execute`."
-                    next: "promptless-terms vale-sync --dry-run"
+                    message: $"This repository has a Vale config \(($setup.shown)) without the Terms style, so lint checked the term base alone, without your Vale config. Add your term base to your Vale setup, so `vale`, your editor, and CI check it: run `($sync.preview)` to see the change, then `($sync.execute)`."
+                    next: $sync.preview
                 }]
             }
         }
+    }
+}
+
+# The files grouped by their nearest Vale config, the one Vale finds from each file's directory
+# up to the top of the repository `top`: one row per config, with setup (null for the files
+# without one), plan, and files, ordered by the configs' paths, with the files without one last.
+# `cwd` is the directory the files are named from, and `own` the config found from the working
+# directory.
+def config-groups [files: list<string>, cwd: string, top: string, own: oneof<string, nothing>]: nothing -> table {
+    let directories = ($files | each {|file| $cwd | path join $file | path dirname } | uniq
+        | each {|directory| {directory: $directory, config: (valeconf find-config $directory $top | default "")} })
+    let keyed = ($files | each {|file|
+        let directory = ($cwd | path join $file | path dirname)
+        {file: $file, config: ($directories | where directory == $directory).0.config}
+    })
+    let groups = ($keyed | each {|row| $row.config } | uniq | each {|config|
+        let setup = if $config == "" { null } else { valeconf setup $config $top }
+        {setup: $setup, plan: (lint-plan $setup $top $own), files: ($keyed | where config == $config | each {|row| $row.file })}
+    })
+    $groups | where setup != null | sort-by {|group| $group.setup.shown } | append ($groups | where setup == null)
+}
+
+# The summary fields that describe how lint ran with the Vale configs of `groups`: configs, one
+# {config, mode, terms, files} per group, and mode, config, terms, and next for the whole run. For
+# one group they are its own. For several, mode and terms are the value every group shares, or
+# `mixed`, config is null, and next is the next step of the first group that warns, else of the
+# first group that has one.
+def describe-groups [groups: table]: nothing -> record {
+    let configs = ($groups | each {|group|
+        {config: (if $group.setup == null { null } else { $group.setup.shown }), mode: $group.plan.mode, terms: $group.plan.terms, files: ($group.files | length)}
+    })
+    let shared = {|values| let distinct = ($values | uniq); if ($distinct | length) == 1 { $distinct.0 } else { "mixed" } }
+    let warned = ($groups | where {|group| ($group.plan.warnings | is-not-empty) and $group.plan.next != null })
+    let next = if ($warned | is-not-empty) { $warned.0.plan.next } else { ($groups | where {|group| $group.plan.next != null }).0?.plan?.next? }
+    {
+        mode: (do $shared $configs.mode)
+        config: (if ($configs | length) == 1 { $configs.0.config } else { null })
+        terms: (do $shared $configs.terms)
+        next: $next
+        configs: $configs
     }
 }
 
@@ -283,21 +334,28 @@ export def lint-run [
     let targets = if $base != null { changed-targets $base } else { path-targets $paths }
     let files = ($targets.files | where {|file| readable $file })
     let top = ($targets.repo | default $env.PWD)
-    let found = (valeconf find-config $env.PWD $top)
-    let setup = if $found == null { null } else { valeconf setup $found $top }
-    let plan = (lint-plan $setup $top)
+    let own = (valeconf find-config $env.PWD $top)
+    let groups = (config-groups $files $targets.cwd $top $own)
+    # Without files, the summary describes the config found from the working directory.
+    let described = if ($groups | is-empty) {
+        let setup = if $own == null { null } else { valeconf setup $own $top }
+        describe-groups [{setup: $setup, plan: (lint-plan $setup $top $own), files: []}] | merge {configs: []}
+    } else {
+        describe-groups $groups
+    }
     let lines = if $base == null or $all_lines { null } else { changed-lines $files $targets.changed $targets.cwd }
     let summary = {
-        mode: $plan.mode
-        config: (if $setup == null { null } else { $setup.shown })
-        terms: $plan.terms
+        mode: $described.mode
+        config: $described.config
+        terms: $described.terms
         collection: null
         entries: 0
         files: ($files | length)
         lines: $lines
         alerts: 0
         errors: 0
-        next: $plan.next
+        next: $described.next
+        configs: $described.configs
     }
     let empty = {alerts: [], warnings: [], summary: $summary}
     if ($files | is-empty) {
@@ -311,7 +369,7 @@ export def lint-run [
     let entries = ($tbx | valeconf tbx-entries $collection | length)
     let work = (mktemp --directory --tmpdir "promptless-terms-lint.XXXXXX")
     let result = try {
-        check $files $targets $tbx $collection $setup $plan $work
+        check $groups $targets $tbx $collection $own $work
     } catch {|error|
         rm --recursive --force $work
         error make {msg: $error.msg}
@@ -321,66 +379,96 @@ export def lint-run [
     if $result == null {
         return ($empty | merge {summary: $summary} | insert report [(no-rules $collection)])
     }
+    let groups = $result.groups
     let alerts = ($result.output | lint alerts (if $all_lines { null } else { $targets.changed }) | where {|alert| $alert.check starts-with "Terms." })
     let errors = ($alerts | where severity == error | length)
     let warnings = ($alerts | where severity != error | length)
     let scope = if $collection == null { "every collection" } else { $collection }
     let checked = if $lines == null { count ($files | length) file } else { $"(count ($files | length) file) \((count $lines 'changed line'))" }
-    let setup_used = if $result.plan.mode == "vale_config" { $" with your Vale config ($setup.shown)" } else { "" }
+    let used = ($groups | where {|group| $group.plan.mode == "vale_config" })
+    let alone = ($groups | where {|group| $group.plan.mode == "standalone" } | each {|group| $group.files } | flatten | length)
+    let setup_used = if ($used | is-empty) { "" } else if ($groups | length) == 1 { $" with your Vale config ($used.0.setup.shown)" } else {
+        let configs = ($used | each {|group| $"($group.setup.shown) \((count ($group.files | length) file))" } | str join ", ")
+        let alone_text = if $alone > 0 { $" and the Terms style alone \((count $alone file))" } else { "" }
+        $" with your Vale (if ($used | length) == 1 { 'config' } else { 'configs' }) ($configs)($alone_text)"
+    }
     let found_text = if ($alerts | is-empty) { "no alerts" } else {
         [(if $errors > 0 { count $errors 'error' }) (if $warnings > 0 { count $warnings 'warning' })] | compact | str join ", "
     }
+    let described = (describe-groups $groups)
     {
         alerts: $alerts
-        report: ([$"checked ($checked) against (count $entries 'approved term') for ($scope)($setup_used): ($found_text)." $result.plan.next_note] | compact)
-        warnings: $result.plan.warnings
-        summary: ($summary | merge {terms: $result.plan.terms, next: $result.plan.next, alerts: ($alerts | length), errors: $errors})
+        report: ([$"checked ($checked) against (count $entries 'approved term') for ($scope)($setup_used): ($found_text)."] | append ($groups | each {|group| $group.plan.next_note } | compact | uniq))
+        warnings: ($groups | each {|group| $group.plan.warnings } | flatten)
+        summary: ($summary | merge {terms: $described.terms, next: $described.next, configs: $described.configs, alerts: ($alerts | length), errors: $errors})
     }
 }
 
-# Render the term base and run Vale on `files`: with lint's own config when `plan` is
-# standalone, and with the team's config when the repository has a synced Terms style. A synced
-# style older than the term base is checked from a copy of the StylesPath that holds the fresh
-# render, and the plan gains the terms_style_stale warning. Returns {output, plan}, or null when
-# no entry applies to `collection`.
-def check [files: list<string>, targets: record, tbx: string, collection: oneof<string, nothing>, setup: oneof<record, nothing>, plan: record, work: string]: nothing -> oneof<record, nothing> {
+# Render the term base once, and run Vale on the files of each of `groups`: once with lint's own
+# config for every file of a standalone group, and once with the team's config for each group
+# with a synced Terms style. Returns {output, groups}, with each group's plan as it ran, or null
+# when no entry applies to `collection`.
+def check [groups: table, targets: record, tbx: string, collection: oneof<string, nothing>, own: oneof<string, nothing>, work: string]: nothing -> oneof<record, nothing> {
     let fresh = (render $tbx $collection $work (tool manni PROMPTLESS_MANNI manni_unavailable))
     if $fresh == null { return null }
     let vale = (tool vale PROMPTLESS_VALE vale_unavailable)
     let home = ($work | path join home)
-    if $plan.mode == "standalone" {
+    let alone = ($groups | where {|group| $group.plan.mode == "standalone" } | each {|group| $group.files } | flatten)
+    mut output = {}
+    if ($alone | is-not-empty) {
         let config = ($work | path join vale.ini)
         lint vale-config ($fresh | path dirname) | save $config
-        return {output: (run-vale $vale $config $targets.cwd $files $home null), plan: $plan}
+        $output = (run-vale $vale $config $targets.cwd $alone $home null)
     }
+    mut checked = []
+    for group in ($groups | enumerate) {
+        if $group.item.plan.mode == "standalone" {
+            $checked = ($checked | append $group.item)
+            continue
+        }
+        let ran = (check-with-config $group.item $targets $fresh $vale $home $own ($work | path join $"team-($group.index)"))
+        $output = ($output | merge $ran.output)
+        $checked = ($checked | append ($group.item | merge {plan: $ran.plan}))
+    }
+    {output: $output, groups: $checked}
+}
+
+# Run Vale with the team's config on the files of `group`, which has a synced Terms style. A
+# synced style older than the fresh render in `fresh` is checked from a copy of the StylesPath in
+# `work` that holds the fresh render, and the plan gains the terms_style_stale warning. Returns
+# {output, plan}.
+def check-with-config [group: record, targets: record, fresh: string, vale: string, home: string, own: oneof<string, nothing>, work: string]: nothing -> record {
+    let setup = $group.setup
     let current = (valeconf digest $fresh) == (valeconf digest $setup.terms)
     let config = if $current { $setup.path } else {
-        let styles = ($work | path join team-styles)
+        let styles = ($work | path join styles)
+        mkdir $work
         cp --recursive $setup.styles $styles
         rm --recursive --force ($styles | path join Terms)
         cp --recursive $fresh ($styles | path join Terms)
         let styles_line = ($setup.rows | where section == null and key == "StylesPath").0.line
         let text = ($setup.text | lines | enumerate | each {|line| if $line.index + 1 == $styles_line { $"StylesPath = ($styles)" } else { $line.item } } | str join "\n")
-        let config = ($work | path join team.vale.ini)
+        let config = ($work | path join vale.ini)
         $text | save $config
         $config
     }
     # Vale matches a section's glob against the path it is given, so the files are named from the
     # config's directory, where the team runs vale, and mapped back to lint's paths afterward.
-    let named = ($files | each {|file| {file: $file, vale: (valeconf relative $setup.directory ($targets.cwd | path join $file))} })
+    let named = ($group.files | each {|file| {file: $file, vale: (valeconf relative $setup.directory ($targets.cwd | path join $file))} })
     let output = (run-vale $vale $config $setup.directory $named.vale $home $setup.shown
         | transpose vale found
-        | each {|group| {($named | where vale == $group.vale).0.file: $group.found} }
-        | reduce --fold {} {|group, all| $all | merge $group })
-    let plan = if $current { $plan } else {
-        $plan | merge {
+        | each {|found| {($named | where vale == $found.vale).0.file: $found.found} }
+        | reduce --fold {} {|found, all| $all | merge $found })
+    let plan = if $current { $group.plan } else {
+        let sync = (sync-commands $setup $own)
+        $group.plan | merge {
             terms: fresh_render
-            next: "promptless-terms vale-sync --dry-run"
+            next: $sync.preview
             next_note: null
             warnings: [{
                 code: terms_style_stale
-                message: $"The Terms style in (valeconf relative $targets.cwd $setup.terms) differs from the term base, so lint checked with the current approved entries. Run `promptless-terms vale-sync --execute` to update it, and commit it again if Git tracks it."
-                next: "promptless-terms vale-sync --dry-run"
+                message: $"The Terms style in (valeconf relative $targets.cwd $setup.terms), which your Vale config ($setup.shown) applies, differs from the term base, so lint checked with the current approved entries. Run `($sync.execute)` to update it, and commit it again if Git tracks it."
+                next: $sync.preview
             }]
         }
     }

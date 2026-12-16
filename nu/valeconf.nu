@@ -58,6 +58,14 @@ export def relative [from: string, to: string]: nothing -> string {
     if ($parts | is-empty) { "." } else { $parts | path join }
 }
 
+# `to` as a path relative to the directory `from`, as `relative` writes it, but keeping a link
+# that `to` ends in, as `located` does.
+export def relative-located [from: string, to: string]: nothing -> string {
+    let to = (located $to)
+    let parent = (relative $from ($to | path dirname))
+    if $parent == "." { $to | path basename } else { $parent | path join ($to | path basename) }
+}
+
 # The Vale config Vale finds from `start`: the first file with one of CONFIG_NAMES in `start` or a
 # parent directory, up to the top of the repository `top`. Null when there is none.
 export def find-config [start: string, top: string]: nothing -> oneof<string, nothing> {
@@ -122,7 +130,6 @@ export def setup [config: string, top: string]: nothing -> record {
     let path = (located $config)
     let config = (real $config)
     let directory = ($path | path dirname)
-    let parent = (relative $top $directory)
     let text = (open --raw $config)
     let rows = (ini $text)
     let declared = ($rows | where section == null and key == "StylesPath").0?.value?
@@ -142,7 +149,7 @@ export def setup [config: string, top: string]: nothing -> record {
         config: $config
         path: $path
         directory: $directory
-        shown: (if $parent == "." { $path | path basename } else { $parent | path join ($path | path basename) })
+        shown: (relative-located $top $path)
         text: $text
         rows: $rows
         styles: $styles
