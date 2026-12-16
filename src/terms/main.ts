@@ -42,8 +42,7 @@ async function main(): Promise<void> {
   const script = `${nuDirectory()}promptless-terms-cli.nu`
   // stderr is held while it could be the start of nushell's own error report, so that an argument
   // error nushell reports itself becomes the same bad_arguments line and exit 2 as the launcher's
-  // own. Anything else, such as lint's notes, resolve-tool's first-run progress, or a question
-  // vale-sync asks, passes through as nushell writes it.
+  // own. Anything else, such as lint's notes, resolve-tool's first-run progress, or a warning, passes through as nushell writes it.
   const child = spawn(nu, ['--no-config-file', ...(parsed.readsStdin ? ['--stdin'] : []), script, ...parsed.argv], {
     stdio: ['inherit', 'inherit', 'pipe'],
     env,

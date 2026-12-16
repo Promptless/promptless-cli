@@ -128,14 +128,9 @@ def warn [command: string, warning: record]: nothing -> nothing {
     }
 }
 
-# Whether a person is at a terminal to answer a question: stdin and stdout are both terminals.
+# Use human-readable warnings when both streams are terminals.
 def interactive []: nothing -> bool {
     (is-terminal --stdin) and (is-terminal --stdout)
-}
-
-# Ask a yes-or-no question on the terminal. Only y or yes is yes.
-def ask [question: string]: nothing -> bool {
-    (input $"($question) [y/N] " | str trim | str lowercase) in ["y", "yes"]
 }
 
 def "main lint" [
@@ -153,14 +148,8 @@ def "main lint" [
     } catch {|error| fail $error.msg }
     if ($run.alerts | is-not-empty) { emit $run.alerts $format }
     for line in $run.report { check note lint $line }
-    let offer = $run.offer_sync and (interactive) and ($format | default "table") == "table"
-    for warning in $run.warnings {
-        if not ($offer and $warning.code == "terms_style_not_synced") { warn lint $warning }
-    }
+    for warning in $run.warnings { warn lint $warning }
     if not (interactive) { print --stderr $"promptless-summary: ($run.summary | to json --raw)" }
-    if $offer and (ask "Add your term base to your Vale setup, so `vale`, your editor, and CI check it? This runs `promptless-terms vale-sync`.") {
-        try { sync-interactively {collection: $collection} } catch {|error| check note vale-sync ($error.msg | str replace --regex '^[a-z_]+: ' '') }
-    }
     exit (if ($run.alerts | any {|alert| $alert.severity == "error" }) { 3 } else { 0 })
 }
 
@@ -237,20 +226,12 @@ def show-plan [plan: record]: nothing -> nothing {
     print ""
 }
 
-# Report a sync that ran: what it wrote, or why it wrote nothing, then each finding as a
-# `promptless-warning:` line, unless --plan-shown says the person read them in the plan they
-# confirmed.
-def report-sync [plan: record, --plan-shown]: nothing -> nothing {
+# Report the result of an explicit sync.
+def report-sync [plan: record]: nothing -> nothing {
     let terms = ($plan.styles_path | path join Terms)
-    if not $plan_shown or $plan.current {
-        for pair in $plan.deleted { warn vale-sync {code: deleted_term, message: (deletion-note $pair), next: null} }
-    }
+    for pair in $plan.deleted { warn vale-sync {code: deleted_term, message: (deletion-note $pair), next: null} }
     if $plan.current {
         check note vale-sync $"($terms) matches the term base, and every section of ($plan.config) that names styles includes Terms. Nothing to write."
-        return
-    }
-    if not $plan.applied {
-        check note vale-sync "nothing was written."
         return
     }
     let rules = ($plan.would_write | where {|file| $file ends-with ".yml" } | length)
@@ -262,27 +243,15 @@ def report-sync [plan: record, --plan-shown]: nothing -> nothing {
             check note vale-sync $"added Terms to BasedOnStyles in [($change.section)] of ($plan.config)."
         }
     }
-    if $plan_shown { return }
     for conflict in $plan.conflicts {
         warn vale-sync {code: $conflict.code, message: $conflict.message, next: (if $conflict.blocks { null } else { "promptless-terms vale-sync --dry-run" })}
     }
     for warning in $plan.warnings { warn vale-sync $warning }
 }
 
-# Show the plan of a sync on the terminal, ask before writing, and report the result. `options`
-# holds the vale-sync flags --allow-conflicts, --config, --styles-path, and --collection.
-def sync-interactively [options: record]: nothing -> nothing {
-    let plan = (check vale-sync --allow-conflicts=($options.allow_conflicts? | default false)
-        --config $options.config? --styles-path $options.styles_path? --collection $options.collection?
-        --confirm {|plan|
-            show-plan $plan
-            ask $"Write these files and change ($plan.config)?"
-        })
-    if $plan != null { report-sync $plan --plan-shown }
-}
-
 def "main vale-sync" [
     --dry-run
+    --execute
     --yes
     --check
     --allow-conflicts
@@ -294,29 +263,32 @@ def "main vale-sync" [
     if $format != null and $format not-in ["table", "json"] {
         fail $"bad_arguments: --format must be table or json, not ($format)."
     }
-    if ([$dry_run $yes $check] | where {|flag| $flag } | length) > 1 {
-        fail "bad_arguments: Pass one of --dry-run, --yes, and --check."
-    }
+    let execute = $execute or $yes
     let chosen = ($format | default (if (is-terminal --stdout) { "table" } else { "json" }))
-    let options = {allow_conflicts: $allow_conflicts, config: $config, styles_path: $styles_path, collection: $collection}
-    if not ($dry_run or $yes or $check) {
-        if $chosen != "table" or not (interactive) {
-            fail "confirmation_required: There is no terminal to ask on before vale-sync writes. Pass --yes to write, or --dry-run to see the plan."
-        }
-        try { sync-interactively $options } catch {|error| fail $error.msg }
-        return
-    }
     let plan = try {
-        check vale-sync --dry-run=$dry_run --check=$check --allow-conflicts=$allow_conflicts --config $config --styles-path $styles_path --collection $collection
+        check vale-sync --execute=$execute --dry-run=$dry_run --check=$check --allow-conflicts=$allow_conflicts --config $config --styles-path $styles_path --collection $collection
     } catch {|error| fail $error.msg }
     if $plan == null { return }
-    if $dry_run {
-        if $chosen == "json" { print ($plan | reject applied | to json --raw) } else { show-plan ($plan | reject applied) }
+    if not ($execute or $check) {
+        if $chosen == "json" {
+            print ($plan | to json --raw)
+        } else {
+            show-plan $plan
+            if $plan.current {
+                print "Already up to date. No files changed."
+            } else if $plan.blocked or ($plan.would_write | is-empty) {
+                print "No files changed."
+            } else if $config != null or $collection != null or $styles_path != null or $allow_conflicts {
+                print "No files changed. Repeat this command with --execute to apply these changes."
+            } else {
+                print "No files changed. Run `promptless-terms vale-sync --execute` to apply these changes."
+            }
+        }
         return
     }
     if $check {
         let terms = ($plan.styles_path | path join Terms)
-        if $format == "json" { print ($plan | reject applied | to json --raw) }
+        if $format == "json" { print ($plan | to json --raw) }
         if $plan.current {
             check note vale-sync $"($terms) matches the term base, and every section of ($plan.config) that names styles includes Terms."
             return
@@ -325,7 +297,7 @@ def "main vale-sync" [
             (if not $plan.rules_current { $"($terms) differs from the term base" })
             (if ($plan.config_changes | is-not-empty) { $"($plan.config) needs (check count ($plan.config_changes | length) 'change'): see `promptless-terms vale-sync --dry-run`" })
         ] | compact | str join ", and ")
-        check note vale-sync $"($differences). Run `promptless-terms vale-sync --yes` to update it."
+        check note vale-sync $"($differences). Run `promptless-terms vale-sync --execute` to update it."
         exit 3
     }
     if $format == "json" { print ($plan | to json --raw) }

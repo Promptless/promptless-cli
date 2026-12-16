@@ -43,7 +43,6 @@ export const ERROR_CODES = [
   'terms_style_name_taken',
   'terms_conflicts',
   'styles_path_outside_repo',
-  'confirmation_required',
 ] as const
 
 export type ErrorCode = (typeof ERROR_CODES)[number]

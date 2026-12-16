@@ -134,13 +134,15 @@ export def lint [
     $run.alerts
 }
 
-# Write the term base's approved entries into the repository's Vale setup as the style Terms, and
+# Preview or write the term base's approved entries into the repository's Vale setup as the style Terms, and
 # add Terms to each section of the Vale config that names styles. Returns the plan: config,
 # styles_path, collection, entries, current, would_write, would_remove, config_changes,
 # tracked_by_git, conflicts, entry_changes, deleted, proposable, not_compared, warnings, blocked, and applied. Writes
-# unless --dry-run or --check, and fails with terms_conflicts when a rule of yours contradicts an
+# only with --execute, and fails with terms_conflicts when a rule of yours contradicts an
 # entry, unless --allow-conflicts. An empty term base clears verified generated files.
 export def vale-sync [
+    --execute                               # Apply the plan. Without this flag the command previews it.
+    --yes                                   # Alias for --execute
     --dry-run                               # Return the plan and write nothing
     --check                                 # Return the plan and write nothing; `current` says whether the Terms style and config match the term base
     --allow-conflicts                       # Write even when one of your rules contradicts an entry
@@ -148,6 +150,6 @@ export def vale-sync [
     --styles-path: oneof<string, nothing>   # The StylesPath to add, relative to the config, when the config names none. Defaults to .vale/styles.
     --collection: oneof<string, nothing>    # The doc collection the repository is, such as acme/docs, or "" for none. Defaults to the one origin names.
 ]: nothing -> oneof<record, nothing> {
-    (check vale-sync --dry-run=$dry_run --check=$check --allow-conflicts=$allow_conflicts
+    (check vale-sync --execute=($execute or $yes) --dry-run=$dry_run --check=$check --allow-conflicts=$allow_conflicts
         --config $config --styles-path $styles_path --collection $collection)
 }
