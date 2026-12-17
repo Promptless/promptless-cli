@@ -19,7 +19,14 @@ import type {
 import { KEY_TYPE, decryptApiKey, generateKeypair } from '../../lib/auth/keypair'
 import { startLoopbackLogin } from '../../lib/auth/loopback'
 import { openInBrowser } from '../../lib/browser'
-import { getApiSecret, loadConfigFile, resolveConfigFilePath, saveConfigFile } from '../../lib/config'
+import {
+  API_SECRET_ENV_VAR,
+  apiSecretIsFromEnvironment,
+  getApiSecret,
+  loadConfigFile,
+  resolveConfigFilePath,
+  saveConfigFile,
+} from '../../lib/config'
 import { defaultOrganizationName } from '../../lib/org-name'
 import type { SetupClient } from '../../lib/setup-api'
 import { link } from '../../lib/ui/link'
@@ -73,6 +80,8 @@ export interface SignInPrompts {
 /** Everything sign-in reaches outside itself, so tests can drive it with fakes. */
 export interface SignInDeps {
   savedKey: () => string | undefined
+  /** True when `savedKey` returns the key in `PROMPTLESS_CLI_API_SECRET`, which overrides the config file. */
+  savedKeyFromEnvironment: () => boolean
   saveKey: (apiKey: string) => void
   whoami: (apiKey: string) => Promise<WhoamiResponse>
   sendCode: (email: string) => Promise<EmailCodeSent>
@@ -185,6 +194,7 @@ async function loopbackSignIn(opts: SignInOptions): Promise<string> {
 export function liveSignInDeps(opts: SignInOptions): SignInDeps {
   return {
     savedKey: getApiSecret,
+    savedKeyFromEnvironment: apiSecretIsFromEnvironment,
     saveKey: (apiKey) => {
       const config = loadConfigFile()
       config.PROMPTLESS_CLI_API_SECRET = apiKey
@@ -218,6 +228,30 @@ function savedKeyMismatch(me: WhoamiResponse, opts: SignInOptions): string | nul
     return `The saved key belongs to ${me.organization_name ?? me.organization_id}. Sign in to choose ${opts.org}.`
   }
   return null
+}
+
+/**
+ * The error for an environment key setup cannot use. Signing in would save a
+ * new key to the config file, but every later run would still read the
+ * environment key, so the `Next:` command would loop or continue as another
+ * account. Stop before a code is sent.
+ */
+function environmentKeyError(me: WhoamiResponse | null, opts: SignInOptions): SetupError {
+  let problem: string
+  if (me === null) {
+    problem = `Promptless rejected the API key in ${API_SECRET_ENV_VAR}.`
+  } else if (opts.email !== null && me.email.toLowerCase() !== opts.email) {
+    problem = `The API key in ${API_SECRET_ENV_VAR} belongs to ${me.email}, not ${opts.email}.`
+  } else {
+    problem =
+      `The API key in ${API_SECRET_ENV_VAR} belongs to ${me.organization_name ?? me.organization_id} ` +
+      `(${me.organization_id}), not ${opts.org}.`
+  }
+  return new SetupError(
+    'api_key_in_environment',
+    `${problem} That variable overrides the key setup saves when you sign in. ` +
+      `Unset ${API_SECRET_ENV_VAR}, then run setup again.`,
+  )
 }
 
 function signedIn(apiSecret: string, me: WhoamiResponse): Session {
@@ -435,6 +469,9 @@ async function emailCodeSession(opts: SignInOptions, deps: SignInDeps): Promise<
           : `Created the organization ${organizationName}`,
       )
     }
+    // Save before `/v1/me`, unlike `browserSession`. The code is already used,
+    // so this is the only copy of the key, and the runtime has already checked
+    // `--org`. Saving first keeps the key when `/v1/me` fails.
     deps.saveKey(apiSecret)
     return signedIn(apiSecret, await deps.whoami(apiSecret))
   }
@@ -444,8 +481,9 @@ async function emailCodeSession(opts: SignInOptions, deps: SignInDeps): Promise<
  * Sign in and return the session every later screen uses.
  *
  * @throws SetupPause without a TTY, when the run needs `--email`, `--code`, or `--org`.
- * @throws SetupError when sign-in fails or is cancelled, or when the key
- *   belongs to an organization other than `--org`.
+ * @throws SetupError when sign-in fails or is cancelled, when the key belongs
+ *   to an organization other than `--org`, or when the key in
+ *   `PROMPTLESS_CLI_API_SECRET` is rejected or does not fit `--email` or `--org`.
  */
 export async function signIn(opts: SignInOptions, deps: SignInDeps = liveSignInDeps(opts)): Promise<Session> {
   step(1, 'Sign in')
@@ -453,11 +491,10 @@ export async function signIn(opts: SignInOptions, deps: SignInDeps = liveSignInD
   const saved = deps.savedKey()
   if (saved) {
     const me = await whoamiOrNull(deps, saved)
-    if (me !== null) {
-      const mismatch = savedKeyMismatch(me, opts)
-      if (mismatch === null) return signedIn(saved, me)
-      note(mismatch)
-    }
+    const mismatch = me === null ? null : savedKeyMismatch(me, opts)
+    if (me !== null && mismatch === null) return signedIn(saved, me)
+    if (deps.savedKeyFromEnvironment()) throw environmentKeyError(me, opts)
+    if (mismatch !== null) note(mismatch)
   }
 
   return opts.browser ? browserSession(opts, deps) : emailCodeSession(opts, deps)

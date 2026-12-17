@@ -78,9 +78,17 @@ export function deleteConfigFileIfExists(): boolean {
   return true
 }
 
+/** The environment variable that holds an API key and overrides the config file. */
+export const API_SECRET_ENV_VAR = 'PROMPTLESS_CLI_API_SECRET'
+
+/** True when `getApiSecret` returns the key in the environment, not the one in the config file. */
+export function apiSecretIsFromEnvironment(): boolean {
+  return (process.env[API_SECRET_ENV_VAR] ?? '').length > 0
+}
+
 // Env var always wins over config file, so users can override per-shell.
 export function getApiSecret(): string | undefined {
-  const envValue = process.env.PROMPTLESS_CLI_API_SECRET
+  const envValue = process.env[API_SECRET_ENV_VAR]
   if (envValue && envValue.length > 0) return envValue
   const config = loadConfigFile()
   return config.PROMPTLESS_CLI_API_SECRET
