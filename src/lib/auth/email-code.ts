@@ -61,6 +61,8 @@ export type EmailAuthFailure =
 export interface EmailAuthOptions {
   /** Defaults to `API_BASE_URL`. */
   baseUrl?: string
+  /** How long verify waits for the runtime. Defaults to `VERIFY_TIMEOUT_MS`. */
+  timeoutMs?: number
 }
 
 const MAX_EMAIL_LENGTH = 254
@@ -92,6 +94,12 @@ export function sendEmailCode(email: string, opts: EmailAuthOptions = {}): Promi
   return request<EmailCodeSent>('POST', '/v1/auth/email-code', { baseUrl: opts.baseUrl, body: { email } })
 }
 
+// The runtime allows key issuance 110 seconds (`MAX_ISSUE_KEY_SECONDS`), because
+// it can create the account and organization first. A verify the CLI abandons
+// can still finish on the runtime, which uses up the code and issues a key
+// nobody receives, so the CLI waits longer than the runtime does.
+export const VERIFY_TIMEOUT_MS = 120_000
+
 /**
  * Check the emailed code and receive an encrypted API key.
  *
@@ -102,7 +110,11 @@ export function verifyEmailCode(
   body: VerifyEmailCodeRequest,
   opts: EmailAuthOptions = {},
 ): Promise<VerifyEmailCodeResponse> {
-  return request<VerifyEmailCodeResponse>('POST', '/v1/auth/email-code/verify', { baseUrl: opts.baseUrl, body })
+  return request<VerifyEmailCodeResponse>('POST', '/v1/auth/email-code/verify', {
+    baseUrl: opts.baseUrl,
+    body,
+    timeoutMs: opts.timeoutMs ?? VERIFY_TIMEOUT_MS,
+  })
 }
 
 function field(body: unknown, key: string): unknown {

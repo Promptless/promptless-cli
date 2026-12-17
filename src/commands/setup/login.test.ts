@@ -23,6 +23,8 @@ type VerifyAnswer = { issue: string; organizationId: string; created?: boolean }
 
 interface Script {
   savedKey?: string
+  /** True when the saved key is the one in `PROMPTLESS_CLI_API_SECRET`. */
+  savedKeyFromEnvironment?: boolean
   /** `/v1/me` per key. A key missing here answers 401. */
   me?: Record<string, WhoamiResponse>
   send?: Array<ApiError | 'ok'>
@@ -76,6 +78,7 @@ function fake(script: Script): { deps: SignInDeps; calls: Calls } {
   }
   const deps: SignInDeps = {
     savedKey: () => script.savedKey,
+    savedKeyFromEnvironment: () => script.savedKeyFromEnvironment ?? false,
     saveKey: (key) => calls.saved.push(key),
     whoami: async (key) => whoamiFor(key),
     sendCode: async (email) => {
@@ -434,6 +437,51 @@ describe('signIn', () => {
     it('ignores a saved key the runtime no longer accepts', async () => {
       const { deps, calls } = fake({ savedKey: 'sk-pl-revoked' })
       await pauseOf(signIn(options({ interactive: false }), deps))
+      assert.deepEqual(calls.sent, [])
+    })
+
+    it('reuses an environment key that fits the run', async () => {
+      const { deps, calls } = fake({
+        savedKey: 'sk-pl-env',
+        savedKeyFromEnvironment: true,
+        me: { 'sk-pl-env': me('dev@acme.com', 'org_a', 'Acme') },
+      })
+      const session = await signIn(options({ email: 'dev@acme.com', org: 'org_a', interactive: false }), deps)
+      assert.equal(session.client.apiSecret, 'sk-pl-env')
+      assert.deepEqual(calls.saved, [])
+    })
+
+    it('stops before sending a code when the environment key belongs to another email', async () => {
+      const { deps, calls } = fake({
+        savedKey: 'sk-pl-env',
+        savedKeyFromEnvironment: true,
+        me: { 'sk-pl-env': me('bob@b.com', 'org_b', 'B Corp') },
+      })
+      const err = await setupErrorOf(signIn(options({ email: 'alice@a.com', interactive: false }), deps))
+      assert.equal(err.code, 'api_key_in_environment')
+      assert.match(err.message, /belongs to bob@b\.com, not alice@a\.com/)
+      assert.match(err.message, /Unset PROMPTLESS_CLI_API_SECRET/)
+      assert.deepEqual(calls.sent, [])
+      assert.deepEqual(calls.saved, [])
+    })
+
+    it('stops before the browser login when the environment key belongs to another organization', async () => {
+      const { deps, calls } = fake({
+        savedKey: 'sk-pl-env',
+        savedKeyFromEnvironment: true,
+        me: { 'sk-pl-env': me('dev@acme.com', 'org_b', 'Acme Labs') },
+      })
+      const err = await setupErrorOf(signIn(options({ org: 'org_a', browser: true }), deps))
+      assert.equal(err.code, 'api_key_in_environment')
+      assert.match(err.message, /belongs to Acme Labs \(org_b\), not org_a/)
+      assert.equal(calls.browser, 0)
+    })
+
+    it('stops before sending a code when the runtime rejects the environment key', async () => {
+      const { deps, calls } = fake({ savedKey: 'sk-pl-revoked', savedKeyFromEnvironment: true })
+      const err = await setupErrorOf(signIn(options({ email: 'dev@acme.com', interactive: false }), deps))
+      assert.equal(err.code, 'api_key_in_environment')
+      assert.match(err.message, /rejected the API key in PROMPTLESS_CLI_API_SECRET/)
       assert.deepEqual(calls.sent, [])
     })
 

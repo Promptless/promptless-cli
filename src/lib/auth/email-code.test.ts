@@ -4,8 +4,8 @@ import type { Server } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { after, before, beforeEach, describe, it } from 'node:test'
 
-import { ApiError, AuthError } from '../api'
-import { emailAuthFailure, normalizeEmail, sendEmailCode, verifyEmailCode } from './email-code'
+import { ApiError, AuthError, NetworkError } from '../api'
+import { VERIFY_TIMEOUT_MS, emailAuthFailure, normalizeEmail, sendEmailCode, verifyEmailCode } from './email-code'
 import type { VerifyEmailCodeRequest } from './email-code'
 import { KEY_TYPE } from './keypair'
 
@@ -31,6 +31,28 @@ const VERIFY_BODY: VerifyEmailCodeRequest = {
   key_type: KEY_TYPE,
   organization_name: 'Acme',
 }
+
+describe('verify timeout', () => {
+  it('waits longer than the 110 seconds the runtime allows key issuance', () => {
+    assert.ok(VERIFY_TIMEOUT_MS > 110_000)
+  })
+
+  it('gives up with a network error once its timeout passes', async () => {
+    // A runtime that accepts the request and never answers.
+    const silent = createServer(() => {})
+    await new Promise<void>((resolve) => silent.listen(0, '127.0.0.1', resolve))
+    const silentUrl = `http://127.0.0.1:${(silent.address() as AddressInfo).port}`
+    try {
+      await assert.rejects(
+        verifyEmailCode(VERIFY_BODY, { baseUrl: silentUrl, timeoutMs: 50 }),
+        (err: unknown) => err instanceof NetworkError && /timed out after 50ms/.test(err.message),
+      )
+    } finally {
+      silent.closeAllConnections()
+      silent.close()
+    }
+  })
+})
 
 describe('email-code API contract', () => {
   let server: Server
