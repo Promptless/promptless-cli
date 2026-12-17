@@ -1,5 +1,3 @@
-import { Aes256Gcm, CipherSuite, HkdfSha256 } from '@hpke/core'
-import { XWing } from '@hpke/hybridkem-x-wing'
 import { randomBytes } from 'node:crypto'
 import { createServer } from 'node:http'
 import type { IncomingMessage, Server, ServerResponse } from 'node:http'
@@ -7,16 +5,12 @@ import { createInterface } from 'node:readline'
 import type { Interface as ReadlineInterface } from 'node:readline'
 
 import { APP_BASE_URL } from '../api'
+import { KEY_TYPE, decryptApiKey, generateKeypair } from './keypair'
 
-// Loopback login: the CLI generates a one-time keypair, opens
+// Loopback login: the CLI generates a one-time keypair (`./keypair`), opens
 // `${APP_BASE_URL}/cli/auth`, and receives a new API key encrypted to the
 // public key, either as a JSON POST to a 127.0.0.1 server or as a code the
 // user pastes into the terminal.
-
-// The runtime uses the same X-Wing HPKE suite and info for one-shot API key delivery.
-export const KEY_TYPE = 'v2' as const
-const suite = new CipherSuite({ kem: new XWing(), kdf: new HkdfSha256(), aead: new Aes256Gcm() })
-const info = new TextEncoder().encode('Promptless CLI v2')
 
 export const CALLBACK_PATH = '/auth/callback'
 
@@ -58,15 +52,6 @@ export interface LoopbackLogin {
   submitCode: (code: string) => Promise<boolean>
 }
 
-type RecipientKey = Awaited<ReturnType<typeof suite.kem.generateKeyPair>>['privateKey']
-
-async function decryptApiKey(code: string, privateKey: RecipientKey): Promise<string> {
-  const sealed = Uint8Array.from(Buffer.from(code, 'base64url'))
-  const enc = sealed.slice(0, suite.kem.encSize)
-  const plaintext = await suite.open({ recipientKey: privateKey, enc, info }, sealed.slice(enc.length))
-  return Buffer.from(plaintext).toString('utf8')
-}
-
 interface AuthUrlParams {
   appBaseUrl: string
   publicKeyB64u: string
@@ -74,20 +59,6 @@ interface AuthUrlParams {
   state: string
   intent?: string
   orgId?: string
-}
-
-/**
- * Wrap an auth URL in the sign-up page, which sends a new user on to the auth
- * page once their account exists.
- *
- * @example
- *   buildSignUpUrl('https://app.example', 'https://app.example/cli/auth?state=s')
- *   // → 'https://app.example/sign-up?redirect_url=https%3A%2F%2Fapp.example%2Fcli%2Fauth%3Fstate%3Ds'
- */
-export function buildSignUpUrl(appBaseUrl: string, authUrl: string): string {
-  const signUpUrl = new URL(`${appBaseUrl}/sign-up`)
-  signUpUrl.searchParams.set('redirect_url', authUrl)
-  return signUpUrl.toString()
 }
 
 export function buildAuthUrl(params: AuthUrlParams): string {
@@ -148,8 +119,7 @@ async function listenOnLoopback(server: Server): Promise<number> {
 export async function startLoopbackLogin(opts: LoopbackLoginOptions): Promise<LoopbackLogin> {
   const appBaseUrl = opts.appBaseUrl ?? APP_BASE_URL
   const origin = originOf(appBaseUrl)
-  const { publicKey, privateKey } = await suite.kem.generateKeyPair()
-  const publicKeyB64u = Buffer.from(await suite.kem.serializePublicKey(publicKey)).toString('base64url')
+  const { publicKeyB64u, privateKey } = await generateKeypair()
   const expectedState = randomBytes(16).toString('base64url')
 
   const server = createServer()

@@ -10,6 +10,11 @@ function flags(argv: string[]) {
   return parsed.kind === 'run' ? parsed.flags : null
 }
 
+function args(argv: string[]) {
+  const parsed = parseSetupArgs(argv)
+  return parsed.kind === 'run' ? parsed.args : null
+}
+
 function rejects(argv: string[]): void {
   assert.throws(
     () => parseSetupArgs(argv),
@@ -24,7 +29,10 @@ describe('parseSetupArgs', () => {
       docsRepo: null,
       sourceRepos: [],
       triggerOn: ['merge'],
-      newAccount: false,
+      email: null,
+      code: null,
+      orgName: null,
+      browser: false,
       openBrowser: true,
       backfill: false,
     })
@@ -42,7 +50,11 @@ describe('parseSetupArgs', () => {
         '--trigger-on',
         'opened,merge',
         '--trigger-on=merge',
-        '--new-account',
+        '--email',
+        ' Dev@Acme.com ',
+        '--code=48291374',
+        '--org-name',
+        'Acme Labs',
         '--no-browser',
         '--backfill',
       ]),
@@ -51,11 +63,27 @@ describe('parseSetupArgs', () => {
         docsRepo: 'acme/docs',
         sourceRepos: ['acme/api', 'acme/web'],
         triggerOn: ['opened', 'merge'],
-        newAccount: true,
+        email: 'dev@acme.com',
+        code: '48291374',
+        orgName: 'Acme Labs',
+        browser: false,
         openBrowser: false,
         backfill: true,
       },
     )
+  })
+
+  it('reads --browser', () => {
+    assert.equal(flags(['--browser'])?.browser, true)
+  })
+
+  it('keeps every flag in order with values as given', () => {
+    assert.deepEqual(args(['--email=Dev@Acme.com', '--backfill', '--source-repo', 'acme/api', '--source-repo=acme/web']), [
+      { name: '--email', value: 'Dev@Acme.com' },
+      { name: '--backfill', value: null },
+      { name: '--source-repo', value: 'acme/api' },
+      { name: '--source-repo', value: 'acme/web' },
+    ])
   })
 
   it('returns help for -h and --help', () => {
@@ -71,5 +99,39 @@ describe('parseSetupArgs', () => {
     rejects(['--docs-repo', 'not-a-repo'])
     rejects(['--source-repo', 'https://github.com/acme/api'])
     rejects(['--trigger-on', 'closed'])
+    rejects(['--new-account'])
+  })
+
+  it('rejects a malformed email and a code that is not eight digits', () => {
+    rejects(['--email', 'dev'])
+    rejects(['--email', 'dev@localhost'])
+    rejects(['--email', 'a@b@acme.com'])
+    rejects(['--email', `${'a'.repeat(250)}@acme.com`])
+    rejects(['--email', 'dev@acme.com', '--code', '482913'])
+    rejects(['--email', 'dev@acme.com', '--code', '4829137'])
+    rejects(['--email', 'dev@acme.com', '--code', '482913745'])
+    rejects(['--email', 'dev@acme.com', '--code', '4829137a'])
+  })
+
+  it('leaves a bad --code value out of the error', () => {
+    assert.throws(
+      () => parseSetupArgs(['--email', 'dev@acme.com', '--code', '4829 1374']),
+      (err) => err instanceof SetupError && !err.message.includes('4829'),
+    )
+  })
+
+  it('trims --org-name and rejects a blank or over-long one', () => {
+    assert.equal(flags(['--org-name', '  Acme Docs  '])?.orgName, 'Acme Docs')
+    rejects(['--org-name', '   '])
+    rejects(['--org-name', 'a'.repeat(101)])
+  })
+
+  it('rejects --code without --email', () => {
+    rejects(['--code', '48291374'])
+  })
+
+  it('rejects --browser with --email or --code', () => {
+    rejects(['--browser', '--email', 'dev@acme.com'])
+    rejects(['--email', 'dev@acme.com', '--code', '48291374', '--browser'])
   })
 })

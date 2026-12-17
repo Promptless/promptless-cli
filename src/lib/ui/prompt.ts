@@ -1,6 +1,6 @@
-import { isCancel, multiselect, select } from '@clack/prompts'
+import { isCancel, multiselect, select, text } from '@clack/prompts'
 
-// Select prompts render on stderr, so stdout carries only data. Each prompt
+// Prompts render on stderr, so stdout carries only data. Each prompt
 // takes stdin in raw mode: start one only after any other stdin reader has
 // closed. A loopback login's `result` settles after its paste reader closes.
 
@@ -15,6 +15,16 @@ interface SelectOneOptions<T> {
   choices: Choice<T>[]
   /** Defaults to the first choice. List the safe or declining choice first. */
   initial?: T
+  signal?: AbortSignal
+}
+
+interface AskTextOptions {
+  message: string
+  /** The starting value, which the user can edit. */
+  initial?: string
+  placeholder?: string
+  /** Return a message to show and ask again, or undefined to accept the answer. */
+  validate?: (value: string) => string | undefined
   signal?: AbortSignal
 }
 
@@ -47,6 +57,20 @@ export async function selectMany<T>(opts: SelectManyOptions<T>): Promise<T[] | n
     options: opts.choices as Parameters<typeof multiselect<T>>[0]['options'],
     initialValues: opts.initial,
     required: opts.required ?? false,
+    output: process.stderr,
+    signal: opts.signal,
+  })
+  return isCancel(answer) ? null : answer
+}
+
+/** Ask for a line of text. Returns null when the user cancels (Ctrl-C or Escape). */
+export async function askText(opts: AskTextOptions): Promise<string | null> {
+  const validate = opts.validate
+  const answer = await text({
+    message: opts.message,
+    initialValue: opts.initial,
+    placeholder: opts.placeholder,
+    validate: validate === undefined ? undefined : (value) => validate(value ?? ''),
     output: process.stderr,
     signal: opts.signal,
   })

@@ -11,12 +11,14 @@ import { link } from '../../lib/ui/link'
 import { selectOne } from '../../lib/ui/prompt'
 import { SetupError, done, note, step, warn } from './output'
 import type { Session } from './login'
+import { SetupPause } from './pause'
 
 // Screen 2: the GitHub App gate. Pass straight through when an installation
 // exists; otherwise open the install page and poll `setup/status` until one
 // appears, while a prompt offers to decline or re-open the page. The loop
 // follows PostHog's GitHub gate (MIT, github.com/PostHog/wizard
-// src/ui/tui/screens/SelfDrivingGitHubScreen.tsx).
+// src/ui/tui/screens/SelfDrivingGitHubScreen.tsx). Without a TTY the step
+// does not wait: it prints the install link and pauses until the next run.
 
 const POLL_INTERVAL_MS = 3_000
 const POLL_TIMEOUT_MS = 30 * 60 * 1000
@@ -205,20 +207,55 @@ async function askGateChoice(installOpened: boolean, signal: AbortSignal): Promi
   })
 }
 
+function explainInstall(): void {
+  note('Promptless needs the GitHub App on your docs repository and on the repositories whose merges')
+  note('should update it. Grant both when GitHub asks which repositories to include.')
+}
+
+/**
+ * Check the installation once. When it is missing, print the install link and pause.
+ * An install that waits for admin approval is re-read from GitHub first, because
+ * only that read sees the approval.
+ */
+async function checkGitHubOnce(session: Session): Promise<SetupStatus> {
+  const { client, orgId } = session
+  let status = await getSetupStatus(client, orgId)
+  if (!status.github.connected && status.github.pending_approval.length > 0) {
+    await pullGitHubInstallations(client, orgId)
+    status = await getSetupStatus(client, orgId)
+  }
+  if (status.github.connected) {
+    reportEvent({ kind: 'already_connected', status })
+    return status
+  }
+
+  explainInstall()
+  const url = await beginGitHubInstall(client, orgId)
+  const pending = pendingOrgs(status)
+  throw new SetupPause([
+    `Install the Promptless GitHub App: ${url}`,
+    pending.length > 0
+      ? `The install is waiting for a GitHub admin of ${pending.join(', ')} to approve it. Run the command again once they approve.`
+      : 'Run the command again once it is installed.',
+  ])
+}
+
 /**
  * Screen 2: make sure the GitHub App is installed, and return the status that shows it.
  *
+ * @param interactive False without a TTY: check once and pause instead of waiting.
+ * @throws SetupPause without a TTY, when the App is not installed.
  * @throws SetupError when the user declines or cancels, or the install does not arrive in 30 minutes.
  */
-export async function connectGitHub(session: Session, openBrowser: boolean): Promise<SetupStatus> {
+export async function connectGitHub(session: Session, openBrowser: boolean, interactive: boolean): Promise<SetupStatus> {
   step(2, 'Connect GitHub')
+  if (!interactive) return checkGitHubOnce(session)
   const { client, orgId } = session
 
   const outcome = await runGitHubGate({
     fetchStatus: () => getSetupStatus(client, orgId),
     begin: async () => {
-      note('Promptless needs the GitHub App on your docs repository and on the repositories whose merges')
-      note('should update it. Grant both when GitHub asks which repositories to include.')
+      explainInstall()
       return beginGitHubInstall(client, orgId)
     },
     pull: () => pullGitHubInstallations(client, orgId),

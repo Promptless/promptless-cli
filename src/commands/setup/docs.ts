@@ -5,10 +5,12 @@ import { selectOne } from '../../lib/ui/prompt'
 import type { Choice } from '../../lib/ui/prompt'
 import { SetupError, answered, done, note, step, warn } from './output'
 import type { Session } from './login'
+import { SetupPause } from './pause'
 
 // Screen 3: find the documentation repository. An existing doc collection is
 // kept; otherwise the runtime ranks the installed repositories and the top
-// candidate is preselected.
+// candidate is preselected. Without a TTY, `--docs-repo` answers the
+// question; without it, setup uses the only possible answer or pauses.
 
 export interface DocsChoice {
   repo: string
@@ -57,7 +59,14 @@ function bareChoice(repo: string): DocsChoice {
   return { repo, framework: null, configPath: null, filter: [], existing: false }
 }
 
-async function pickInstalledRepo(status: SetupStatus): Promise<DocsChoice> {
+/** Pause for `--docs-repo`, listing the repositories it can name. */
+function pauseForDocsRepo(lines: string[]): SetupPause {
+  return new SetupPause(['Setup needs your documentation repository. Choose one with --docs-repo:', ...lines], {
+    add: { name: '--docs-repo', placeholder: '<owner/repo>' },
+  })
+}
+
+async function pickInstalledRepo(status: SetupStatus, interactive: boolean): Promise<DocsChoice> {
   const repos = installedRepos(status)
   if (repos.length === 0) {
     throw new SetupError(
@@ -65,6 +74,10 @@ async function pickInstalledRepo(status: SetupStatus): Promise<DocsChoice> {
       'The GitHub App installation lists no repositories. Grant it your docs repository on GitHub, ' +
         'then run `promptless setup` again.',
     )
+  }
+  if (!interactive) {
+    if (repos.length === 1) return bareChoice(repos[0].full_name)
+    throw pauseForDocsRepo(repos.map((r) => `  ${r.full_name}`))
   }
   const repo = answered(
     await selectOne<string>({
@@ -75,8 +88,11 @@ async function pickInstalledRepo(status: SetupStatus): Promise<DocsChoice> {
   return bareChoice(repo)
 }
 
-async function useExistingCollection(status: SetupStatus): Promise<DocsChoice> {
+async function useExistingCollection(status: SetupStatus, interactive: boolean): Promise<DocsChoice> {
   const collections = status.doc_collections
+  if (collections.length > 1 && !interactive) {
+    throw pauseForDocsRepo(collections.map((c) => `  ${c.repo}`))
+  }
   const repo =
     collections.length === 1
       ? collections[0].repo
@@ -103,12 +119,15 @@ function summarize(choice: DocsChoice): string {
  *
  * @param docsRepoFlag `--docs-repo`, which skips the prompt.
  * @param cwdRepo The github.com `origin` of the current directory, if any.
+ * @param interactive False without a TTY: never prompt.
+ * @throws SetupPause without a TTY, when more than one repository could be the answer.
  */
 export async function findDocsRepo(
   session: Session,
   status: SetupStatus,
   docsRepoFlag: string | null,
   cwdRepo: GitHubRepo | null,
+  interactive: boolean,
 ): Promise<DocsChoice> {
   step(3, 'Find your documentation')
 
@@ -120,7 +139,7 @@ export async function findDocsRepo(
     return choice
   }
   if (docsRepoFlag === null && status.doc_collections.length > 0) {
-    const choice = await useExistingCollection(status)
+    const choice = await useExistingCollection(status, interactive)
     done(summarize(choice))
     return choice
   }
@@ -142,7 +161,16 @@ export async function findDocsRepo(
     choice = candidate !== undefined ? fromCandidate(candidate) : bareChoice(docsRepoFlag)
   } else if (candidates.length === 0) {
     note('No installed repository looks like documentation.')
-    choice = await pickInstalledRepo(status)
+    choice = await pickInstalledRepo(status, interactive)
+  } else if (!interactive) {
+    const others = installedRepos(status).filter((r) => !candidates.some((c) => sameRepo(c.full_name, r.full_name)))
+    if (candidates.length > 1 || others.length > 0) {
+      throw pauseForDocsRepo([
+        ...candidates.map((c) => `  ${c.full_name}  ${describeCandidate(c)}`),
+        ...others.map((r) => `  ${r.full_name}`),
+      ])
+    }
+    choice = fromCandidate(candidates[0])
   } else {
     const top = candidates[0]
     note(`${top.full_name} looks like your documentation: ${describeCandidate(top)}.`)
@@ -160,7 +188,7 @@ export async function findDocsRepo(
       }),
     )
     const candidate = candidates.find((c) => c.full_name === picked)
-    choice = candidate !== undefined ? fromCandidate(candidate) : await pickInstalledRepo(status)
+    choice = candidate !== undefined ? fromCandidate(candidate) : await pickInstalledRepo(status, interactive)
   }
 
   done(summarize(choice))
