@@ -9,6 +9,7 @@
 
 use promptless-terms.nu
 use check.nu
+use check.nu [REFUSALS]
 
 # Print `value` as `format`, or as a table on a terminal and JSON lines otherwise.
 def emit [value: any, format: oneof<string, nothing>]: nothing -> nothing {
@@ -91,6 +92,7 @@ def "main propose" [
         if $input_format != null { fail "bad_arguments: --input-format applies only to stdin." }
         attempt $format {
             let plan = (check vale-sync --dry-run --config $config --collection $collection)
+            for warning in ($plan.warnings | where code in $REFUSALS) { warn propose $warning }
             let proposals = ($plan.proposable.rules | group-by use | transpose label rules | each {|group|
                 {label: $group.label, hidden_labels: ($group.rules.avoid | uniq)}
             })
@@ -269,7 +271,11 @@ def "main vale-sync" [
         check vale-sync --execute=$execute --dry-run=$dry_run --check=$check --allow-conflicts=$allow_conflicts --config $config --styles-path $styles_path --collection $collection
     } catch {|error| fail $error.msg }
     if $plan == null { return }
+    # A preview's table or JSON shows these warnings, so a preview prints them as warnings only
+    # for scripts. --check prints them always.
+    let refusals = ($plan.warnings | where code in $REFUSALS)
     if not ($execute or $check) {
+        if not (interactive) { for warning in $refusals { warn vale-sync $warning } }
         if $chosen == "json" {
             print ($plan | to json --raw)
         } else {
@@ -287,6 +293,7 @@ def "main vale-sync" [
         return
     }
     if $check {
+        for warning in $refusals { warn vale-sync $warning }
         let terms = ($plan.styles_path | path join Terms)
         if $format == "json" { print ($plan | to json --raw) }
         if $plan.current {

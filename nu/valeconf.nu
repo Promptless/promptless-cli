@@ -27,11 +27,37 @@ export def real [path: string]: nothing -> string {
     [($existing | path expand)] | append $rest | path join
 }
 
+# `path` as an absolute path with the symbolic links of its directories resolved, but not a link
+# it ends in. For a config that is a link, it is the path Vale reads, and Vale resolves the
+# config's StylesPath from its directory.
+export def located [path: string]: nothing -> string {
+    let absolute = ($path | path expand --no-symlink)
+    real ($absolute | path dirname) | path join ($absolute | path basename)
+}
+
+# Whether `path` is a file, or a symbolic link to one, as Vale reads a config from either.
+export def is-file [path: string]: nothing -> bool {
+    ($path | path exists) and ($path | path expand | path type) == "file"
+}
+
 # Whether `path` is `root` or inside it.
 export def inside [path: string, root: string]: nothing -> bool {
     let path = (real $path)
     let root = (real $root)
     $path == $root or ($path starts-with ($root | path join ""))
+}
+
+# Whether `path` is named inside `root`: its directory, or a directory its name passes through,
+# is `root` or inside it. A path through a link inside `root` to a directory outside it is named
+# inside, though `inside` says it is outside.
+export def named-inside [path: string, root: string]: nothing -> bool {
+    mut directory = ($path | path expand --no-symlink | path dirname)
+    while not (inside $directory $root) {
+        let parent = ($directory | path dirname)
+        if $parent == $directory { return false }
+        $directory = $parent
+    }
+    true
 }
 
 # `to` as a path relative to the directory `from`, with `..` where it leaves `from`.
@@ -45,6 +71,14 @@ export def relative [from: string, to: string]: nothing -> string {
     if ($parts | is-empty) { "." } else { $parts | path join }
 }
 
+# `to` as a path relative to the directory `from`, as `relative` writes it, but keeping a link
+# that `to` ends in, as `located` does.
+export def relative-located [from: string, to: string]: nothing -> string {
+    let to = (located $to)
+    let parent = (relative $from ($to | path dirname))
+    if $parent == "." { $to | path basename } else { $parent | path join ($to | path basename) }
+}
+
 # The Vale config Vale finds from `start`: the first file with one of CONFIG_NAMES in `start` or a
 # parent directory, up to the top of the repository `top`. Null when there is none.
 export def find-config [start: string, top: string]: nothing -> oneof<string, nothing> {
@@ -53,11 +87,27 @@ export def find-config [start: string, top: string]: nothing -> oneof<string, no
     loop {
         for name in $CONFIG_NAMES {
             let candidate = ($directory | path join $name)
-            if ($candidate | path type) == "file" { return $candidate }
+            if (is-file $candidate) { return $candidate }
         }
         if $directory == $top or not (inside $directory $top) { return null }
         $directory = ($directory | path dirname)
     }
+}
+
+# The paths in the repository `top` that Vale reads the config file `config` from, as `located`
+# writes them: `given`, the path vale-sync was given; `config` itself, when it is inside the
+# repository and has one of CONFIG_NAMES; and each file with one of CONFIG_NAMES that resolves to
+# `config`, among the files Git tracks and the untracked files it doesn't ignore.
+export def readers [top: string, config: string, given: string]: nothing -> list<string> {
+    let config = (real $config)
+    let itself = if ($config | path basename) in $CONFIG_NAMES and (inside $config $top) { [$config] } else { [] }
+    let listed = (^git -C $top ls-files -z --cached --others --exclude-standard | complete)
+    let files = if $listed.exit_code == 0 { $listed.stdout | split row (char nul) | compact --empty } else { [] }
+    let links = ($files
+        | where {|file| ($file | path basename) in $CONFIG_NAMES }
+        | each {|file| located ($top | path join $file) }
+        | where {|path| (real $path) == $config })
+    [(located $given)] | append $itself | append $links | uniq
 }
 
 # The other Vale configs in the repository `top`, as paths from its top, outside `styles`, which
@@ -99,32 +149,39 @@ export def styles-of [value: string]: nothing -> list<string> {
 }
 
 # The repository's Vale setup as lint and vale-sync see it, from the config at `config` in the
-# repository `top`: the config, its directory, its text and lines, the StylesPath it names (as an
-# absolute path, or null), the Terms directory under it, the vale-sync marker there, and the
-# state of the Terms style: `synced` (vale-sync wrote it), `foreign` (the team's own style or
-# package is named Terms), or `missing`.
-export def setup [config: string, top: string]: nothing -> record {
+# repository `top`: the config file to read and write, with every link resolved; path, the config
+# as Vale is given it, which is the link when the config is one; its directory, where Vale runs
+# and resolves StylesPath; path as shown from the top of the repository; its text and lines; the
+# StylesPath it names (as an absolute path, or null), the Terms directory under it, the vale-sync
+# marker there, and the state of the Terms style: `synced` (vale-sync wrote it), `foreign` (the
+# team's own style or package is named Terms), or `missing`. With `within_repo`, a Terms directory
+# outside `top` is left unread, as if it had no marker and didn't exist, as vale-sync never reads
+# outside the repository.
+export def setup [config: string, top: string, --within-repo]: nothing -> record {
+    let path = (located $config)
     let config = (real $config)
-    let directory = ($config | path dirname)
+    let directory = ($path | path dirname)
     let text = (open --raw $config)
     let rows = (ini $text)
     let declared = ($rows | where section == null and key == "StylesPath").0?.value?
     let styles = if ($declared | is-empty) { null } else { real ($directory | path join $declared) }
     let terms = if $styles == null { null } else { $styles | path join Terms }
-    let marker = (marker-of $terms)
+    let readable = $terms != null and (not $within_repo or (inside $terms $top))
+    let marker = if $readable { marker-of $terms } else { null }
     let packaged = ($rows | where section == null and key == "Packages" | each {|row| styles-of $row.value } | flatten
         | any {|package| ($package | path basename | str replace --regex '\.zip$' '') == "Terms" })
     let state = if $marker != null {
         "synced"
-    } else if $packaged or ($terms != null and ($terms | path exists)) {
+    } else if $packaged or ($readable and ($terms | path exists)) {
         "foreign"
     } else {
         "missing"
     }
     {
         config: $config
+        path: $path
         directory: $directory
-        shown: (relative $top $config)
+        shown: (relative-located $top $path)
         text: $text
         rows: $rows
         styles: $styles
@@ -396,6 +453,18 @@ export def overlaps [entries: table, styles: string, names: list<string>, vocabu
             }
         }
     }
+    $conflicts = ($conflicts | append (vocabulary-conflicts $entries $styles $vocabularies $top))
+    let ordered = ($conflicts | each {|conflict| {code: $conflict.code, blocks: $conflict.blocks} | merge ($conflict | reject code blocks) })
+    {conflicts: $ordered, proposable: $proposable, not_compared: {rules: $skipped, files: $skipped_files}}
+}
+
+# The findings of the vocabularies `vocabularies` under the StylesPath `styles` against the term
+# base's `entries`: vocab_accepts_avoided_term and vocab_casing_differs for accept.txt, and
+# contradicting_rule for reject.txt, each with code, blocks, rule, file (relative to `top`),
+# line, term, term_base, and message.
+export def vocabulary-conflicts [entries: table, styles: string, vocabularies: list<string>, top: string]: nothing -> list<record> {
+    let index = (term-index $entries)
+    mut found = []
     for vocabulary in ($vocabularies | uniq) {
         let directory = ($styles | path join config vocabularies $vocabulary)
         for kind in [accept reject] {
@@ -411,27 +480,26 @@ export def overlaps [entries: table, styles: string, names: list<string>, vocabu
                 if $kind == accept {
                     let avoided = ($index | where lower == $lower and role == avoid).0?
                     if $avoided != null {
-                        $conflicts = ($conflicts | append ($base | merge {code: vocab_accepts_avoided_term, blocks: false, term_base: (term-base $avoided.entry $avoided.term)
+                        $found = ($found | append ($base | merge {code: vocab_accepts_avoided_term, blocks: false, term_base: (term-base $avoided.entry $avoided.term)
                             message: $"'($term)' is in ($at), so Vale never reports it as a term to avoid, though the entry ($avoided.entry.term_id) says to use '($avoided.entry.label)'. Remove that line."}))
                         continue
                     }
                     let approved = ($index | where lower == $lower and role == approved).0?
                     if $approved != null and $approved.term != $term {
-                        $conflicts = ($conflicts | append ($base | merge {code: vocab_casing_differs, blocks: false, term_base: (term-base $approved.entry null)
+                        $found = ($found | append ($base | merge {code: vocab_casing_differs, blocks: false, term_base: (term-base $approved.entry null)
                             message: $"($at) accepts '($term)', and the entry ($approved.entry.term_id) writes '($approved.term)', so Vale.Terms and Terms.Casing give different answers. Change that line to '($approved.term)', or propose the change with `promptless-terms propose`."}))
                     }
                 } else {
                     let approved = (approved-matches $index $term true).0?
                     if $approved != null {
-                        $conflicts = ($conflicts | append ($base | merge {code: contradicting_rule, blocks: true, term_base: (term-base $approved.entry null)
+                        $found = ($found | append ($base | merge {code: contradicting_rule, blocks: true, term_base: (term-base $approved.entry null)
                             message: $"'($term)' is in ($at), so Vale.Avoid flags it, and the entry ($approved.entry.term_id) approves '($approved.term)'. ($DECIDE)"}))
                     }
                 }
             }
         }
     }
-    let ordered = ($conflicts | each {|conflict| {code: $conflict.code, blocks: $conflict.blocks} | merge ($conflict | reject code blocks) })
-    {conflicts: $ordered, proposable: $proposable, not_compared: {rules: $skipped, files: $skipped_files}}
+    $found
 }
 
 # Older markers can verify only the whole set. Never infer ownership from a filename.

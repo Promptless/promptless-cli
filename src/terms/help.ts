@@ -264,8 +264,15 @@ After the alerts, lint says what it checked, such as how many approved terms for
 collection, and what to do next.
 
 manni renders the approved entries into a Vale style named Terms, and Vale checks your files
-with it. lint reads your repository's Vale setup, from the Vale config Vale finds from the
-working directory:
+with it. lint checks each file with the Vale config \`vale\` uses for it. Vale looks for its
+config only from the directory you run it in: the first .vale.ini, or another name Vale reads,
+there or in a parent up to the top of the repository. So when lint finds a config from the
+working directory, it checks every file with that config, as \`vale .\` run from there does, even
+a file under a folder with its own config. Run lint from where you, or CI, run \`vale\`. Only
+when there is no config from the working directory does lint check each file with its nearest
+config, the one \`vale\` finds when run from the file's directory, and in a repository with
+several, such as docs/.vale.ini and site/.vale.ini, it runs Vale once for each, on that
+config's files:
   - No Vale config: Vale applies the Terms style alone, in a temporary directory. lint writes
     nothing into your repository.
   - A Vale config with the Terms style \`promptless-terms vale-sync\` writes: lint runs Vale
@@ -320,7 +327,8 @@ output:
   agents, stderr also has these lines:
     promptless-warning: {"code", "message", "next"}
         A condition that changed how lint ran. next is a command that writes nothing, or null
-        when a person decides. The codes:
+        when a person decides. A warning about a Vale config names it, and each config gets its
+        own. The codes:
           terms_style_not_synced   your Vale config has no Terms style, so lint checked without
                                    it: run vale-sync --execute
           terms_style_stale        the Terms style in your Vale setup differs from the term
@@ -328,14 +336,22 @@ output:
                                    vale-sync --execute
           terms_style_name_taken   your own Vale style is named Terms, so lint checked without
                                    your config: rename your style
+          vocab_accepts_avoided_term   a term to avoid is in your accept.txt, so Vale, with your
+                                   config, never reports it: remove it from accept.txt
     promptless-summary: {"mode", "config", "terms", "collection", "entries", "files", "lines",
-                         "alerts", "errors", "next"}
-        The last line. mode is vale_config (Vale ran with your config) or standalone (Vale
-        applied the Terms style alone). config is your Vale config, or null. terms is synced,
-        fresh_render (your Terms style differs from the term base), or standalone. entries is
-        the number of approved entries for the collection. lines is the number of changed
-        lines, or null when lint checked whole files. next is the next step, as a command that
-        writes nothing, or null.
+                         "alerts", "errors", "next", "configs"}
+        The last line. configs has one {"config", "mode", "terms", "files"} for each Vale
+        config lint checked files with, ordered by path, and one with config null for the
+        files under no config; files is how many files it checked. With a config from the
+        working directory, it has that one config alone. mode is vale_config (Vale
+        ran with your config) or standalone (Vale applied the Terms style alone). config is
+        your Vale config, or null. terms is synced, fresh_render (your Terms style differs
+        from the term base), or standalone. The top-level mode, config, and terms are those of
+        the one entry in configs. When configs has several, mode and terms are the value they
+        share, or mixed, and config is null. entries is the number of approved entries for the
+        collection. lines is the number of changed lines, or null when lint checked whole
+        files. next is the next step, as a command that writes nothing, or null: with several
+        configs, that of the first one with a warning.
 
 Vale and manni:
   lint uses \`vale\` on PATH when it is version 3.23.0 or later, and otherwise downloads Vale
@@ -407,7 +423,12 @@ options:
   --allow-conflicts     Write even when one of your rules contradicts an entry
   --config <path>       The Vale config to use. Defaults to the one Vale finds from the working
                         directory: the nearest .vale.ini, or another name Vale reads, such as
-                        _vale.ini, up to the top of the repository.
+                        _vale.ini, up to the top of the repository. A config that is a link
+                        works when its target is inside the repository; vale-sync edits the
+                        target and resolves StylesPath from the link's directory, as Vale does.
+                        Each path in the repository that Vale reads the target from, such as
+                        the target and each link to it, must reach the same styles folder
+                        through StylesPath.
   --styles-path <dir>   The StylesPath to add, relative to the config, when the config names
                         none. Defaults to .vale/styles.
   --collection <repo>   The doc collection the repository is, as in \`promptless-terms lint\`.
@@ -472,6 +493,16 @@ warnings:
     terms_style_untracked   Some generated files are outside the Git index
     terms_style_gitignored  Git ignores generated files. Run vale-sync --execute in CI.
     several_vale_configs    the repository has other Vale configs, which vale-sync left alone
+  A preview, --dry-run, --check, and \`promptless-terms propose --from-vale\` report a problem that
+  stops --execute as a warning with the code --execute fails with, list it first in the plan's
+  warnings, and set blocked: they still read your config and compare it with the term base.
+    config_outside_repo         your Vale config links to a file outside the repository,
+                                through itself, a chain of links, or a linked directory
+    styles_path_outside_repo    StylesPath, or its Terms directory, leads outside the
+                                repository. The preview reads nothing there, so it compares
+                                without that folder's rules and vocabularies
+    shared_config_styles_path   paths in different directories read your Vale config, and its
+                                StylesPath leads them to different styles folders
 
 examples:
   promptless-terms vale-sync                          # preview
@@ -485,7 +516,16 @@ exit codes:
         terms_style_name_taken     your Vale setup has its own style named Terms: rename it
         terms_conflicts            a rule of yours contradicts an entry: see --dry-run, or pass
                                    --allow-conflicts
-        styles_path_outside_repo   StylesPath is outside the repository: point it inside
+        styles_path_outside_repo   with --execute, StylesPath is outside the repository: point
+                                   it inside
+        config_outside_repo        with --execute, your Vale config links to a file outside the
+                                   repository: edit that config yourself, or pass --config with
+                                   one inside
+        shared_config_styles_path  with --execute, paths in different directories read your
+                                   Vale config, such as a link to it, and its StylesPath, or the
+                                   one vale-sync adds, leads them to different styles folders:
+                                   give it a StylesPath that leads to one folder from each, or
+                                   pass --config with a config only one folder reads
         not_a_git_repo             vale-sync writes only inside a Git repository
       and the codes \`promptless-terms lint\` lists
   2   usage error

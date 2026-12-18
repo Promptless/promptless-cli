@@ -101,6 +101,7 @@ describe('promptless-terms lint', () => {
       alerts: 2,
       errors: 1,
       next: 'promptless-terms vale-sync --help',
+      configs: [{ config: null, mode: 'standalone', terms: 'standalone', files: 2 }],
     })
   })
 
@@ -311,6 +312,222 @@ describe('promptless-terms lint with your Vale setup', () => {
     const result = await run(['--base', 'main'], repo, { FAKE_SIGNED_OUT: '1' })
 
     assert.deepEqual([result.code, errorCode(result.stderr)], [1, 'not_logged_in'])
+  })
+
+  it('checks every changed file with the Vale config found from the working directory, as vale run from there does', async () => {
+    const config = (level: string) => `StylesPath = styles\n\n[*.md]\nBasedOnStyles = Vale\nTerms.Deprecated = ${level}\n`
+    const repo = repository({
+      '.vale.ini': config('error'),
+      'styles/.gitkeep': '',
+      'docs/.vale.ini': config('suggestion'),
+      'docs/styles/.gitkeep': '',
+    })
+    const top = await api.run(['vale-sync', '--execute'], repo)
+    const docs = await api.run(['vale-sync', '--execute'], join(repo, 'docs'))
+    git(repo, 'add', '.')
+    git(repo, 'commit', '--quiet', '-m', 'Sync')
+    git(repo, 'switch', '--quiet', '-c', 'change')
+    for (const page of ['docs/guide.md', 'notes/todo.md']) write(repo, page, '# Page\n\nPlease login first.\n')
+    const fromTop = await run(['--base', 'main'], repo)
+    const fromDocs = await run(['--base', 'main'], join(repo, 'docs'))
+
+    assert.deepEqual([top.code, docs.code], [0, 0], top.stderr + docs.stderr)
+    assert.deepEqual([fromTop.code, fromDocs.code], [3, 0], fromTop.stderr + fromDocs.stderr)
+    // The working directory's config sets the level for every file, docs/guide.md included from the top.
+    assert.deepEqual(
+      [fromTop, fromDocs].map((result) => alerts(result.stdout).map((alert) => [alert.file, alert.severity])),
+      [
+        [
+          ['docs/guide.md', 'error'],
+          ['notes/todo.md', 'error'],
+        ],
+        [
+          ['docs/guide.md', 'suggestion'],
+          ['notes/todo.md', 'suggestion'],
+        ],
+      ],
+    )
+    assert.deepEqual(
+      [fromTop, fromDocs].map((result) => {
+        const { configs, next } = runSummary(result.stderr)
+        return { configs, next }
+      }),
+      [
+        { configs: [{ config: '.vale.ini', mode: 'vale_config', terms: 'synced', files: 2 }], next: 'vale .' },
+        { configs: [{ config: 'docs/.vale.ini', mode: 'vale_config', terms: 'synced', files: 2 }], next: 'vale .' },
+      ],
+    )
+  })
+
+  it("checks each changed file with its nearest Vale config when the working directory has none, and a file under none with the term base alone", async () => {
+    const config = (level: string) => `StylesPath = styles\n\n[*.md]\nBasedOnStyles = Vale\nTerms.Deprecated = ${level}\n`
+    const repo = repository({
+      'docs/.vale.ini': config('error'),
+      'docs/styles/.gitkeep': '',
+      'site/.vale.ini': config('suggestion'),
+      'site/styles/.gitkeep': '',
+    })
+    const docs = await api.run(['vale-sync', '--execute'], join(repo, 'docs'))
+    const site = await api.run(['vale-sync', '--execute'], join(repo, 'site'))
+    git(repo, 'add', '.')
+    git(repo, 'commit', '--quiet', '-m', 'Sync')
+    git(repo, 'switch', '--quiet', '-c', 'change')
+    for (const page of ['docs/guide.md', 'site/index.md', 'notes/todo.md']) write(repo, page, '# Page\n\nPlease login first.\n')
+    const result = await run(['--base', 'main'], repo)
+
+    assert.deepEqual([docs.code, site.code], [0, 0], docs.stderr + site.stderr)
+    assert.equal(result.code, 3, result.stderr)
+    // Each config's level for Terms.Deprecated applies to its own files, and Terms' own level to the rest.
+    assert.deepEqual(
+      alerts(result.stdout).map((alert) => [alert.file, alert.check, alert.severity]),
+      [
+        ['docs/guide.md', 'Terms.Deprecated', 'error'],
+        ['notes/todo.md', 'Terms.Deprecated', 'warning'],
+        ['site/index.md', 'Terms.Deprecated', 'suggestion'],
+      ],
+    )
+    assert.deepEqual(warnings(result.stderr), [])
+    const { mode, config: shown, terms, configs, next } = runSummary(result.stderr)
+    assert.deepEqual(
+      { mode, config: shown, terms, configs, next },
+      {
+        mode: 'mixed',
+        config: null,
+        terms: 'mixed',
+        configs: [
+          { config: 'docs/.vale.ini', mode: 'vale_config', terms: 'synced', files: 1 },
+          { config: 'site/.vale.ini', mode: 'vale_config', terms: 'synced', files: 1 },
+          { config: null, mode: 'standalone', terms: 'standalone', files: 1 },
+        ],
+        next: 'cd docs && vale .',
+      },
+    )
+  })
+
+  it('warns for each Vale config without the Terms style, naming it in the vale-sync command to run', async () => {
+    const config = 'StylesPath = styles\n\n[*.md]\nBasedOnStyles = Vale\n'
+    const repo = repository({ 'docs/.vale.ini': config, 'docs/styles/.gitkeep': '', 'site/.vale.ini': config, 'site/styles/.gitkeep': '' })
+    const synced = await api.run(['vale-sync', '--execute'], join(repo, 'docs'))
+    git(repo, 'switch', '--quiet', '-c', 'change')
+    write(repo, 'docs/guide.md', '# Guide\n\nPlease login first.\n')
+    write(repo, 'site/index.md', '# Site\n\nPlease login first.\n')
+    const result = await run(['--base', 'main'], repo)
+
+    assert.equal(synced.code, 0, synced.stderr)
+    assert.equal(result.code, 0, result.stderr)
+    assert.deepEqual(summary(alerts(result.stdout)), ['docs/guide.md:3 Terms.Deprecated login', 'site/index.md:3 Terms.Deprecated login'])
+    assert.deepEqual(
+      warnings(result.stderr).map((warning) => [warning.code, warning.next]),
+      [['terms_style_not_synced', 'promptless-terms vale-sync --config site/.vale.ini --dry-run']],
+    )
+    const found = runSummary(result.stderr)
+    assert.deepEqual(
+      [found.mode, found.terms, found.next, (found.configs as { mode: string }[]).map((group) => group.mode)],
+      ['mixed', 'mixed', 'promptless-terms vale-sync --config site/.vale.ini --dry-run', ['vale_config', 'standalone']],
+    )
+  })
+
+  it('leaves out the note to set up Vale when other changed files have a Vale config', async () => {
+    const repo = repository({ 'docs/.vale.ini': 'StylesPath = styles\n\n[*.md]\nBasedOnStyles = Vale\n', 'docs/styles/.gitkeep': '' })
+    const synced = await api.run(['vale-sync', '--execute'], join(repo, 'docs'))
+    git(repo, 'add', '.')
+    git(repo, 'commit', '--quiet', '-m', 'Sync')
+    git(repo, 'switch', '--quiet', '-c', 'change')
+    write(repo, 'notes/todo.md', '# To do\n\nPlease login first.\n')
+    const alone = await run(['--base', 'main'], repo)
+    write(repo, 'docs/guide.md', '# Guide\n\nPlease login first.\n')
+    const mixed = await run(['--base', 'main'], repo)
+    const notes = (stderr: string) => stderr.split('\n').filter((line) => line.startsWith('promptless-terms lint: '))
+
+    assert.equal(synced.code, 0, synced.stderr)
+    // Each report is the line that says what lint checked and one note on what to do next.
+    assert.deepEqual([notes(alone.stderr).length, notes(mixed.stderr).length], [2, 2], alone.stderr + mixed.stderr)
+    assert.notDeepEqual(notes(alone.stderr)[1], notes(mixed.stderr)[1])
+  })
+
+  it('quotes a Vale config path with a space in the commands it names', async () => {
+    const repo = repository({ "user's guide/.vale.ini": 'StylesPath = styles\n\n[*.md]\nBasedOnStyles = Vale\n', "user's guide/styles/.gitkeep": '' })
+    git(repo, 'switch', '--quiet', '-c', 'change')
+    write(repo, "user's guide/intro.md", '# Intro\n\nPlease login first.\n')
+    const unsynced = await run(['--base', 'main'], repo)
+    const synced = await api.run(['vale-sync', '--execute', '--config', "user's guide/.vale.ini"], repo)
+    const checked = await run(['--base', 'main'], repo)
+
+    assert.equal(synced.code, 0, synced.stderr)
+    assert.deepEqual(
+      [warnings(unsynced.stderr).map((warning) => warning.next), runSummary(unsynced.stderr).next],
+      [["promptless-terms vale-sync --config 'user'\\''s guide/.vale.ini' --dry-run"], "promptless-terms vale-sync --config 'user'\\''s guide/.vale.ini' --dry-run"],
+    )
+    assert.equal(runSummary(checked.stderr).next, "cd 'user'\\''s guide' && vale .")
+  })
+
+  it("warns when your vocabulary accepts a term to avoid, which Vale then never reports", async () => {
+    const repo = repository({
+      '.vale.ini': 'StylesPath = styles\nVocab = Acme\n\n[*.md]\nBasedOnStyles = Vale\n',
+      'styles/config/vocabularies/Acme/accept.txt': 'Acme\nlogin\n',
+    })
+    const synced = await api.run(['vale-sync', '--execute'], repo)
+    git(repo, 'switch', '--quiet', '-c', 'change')
+    write(repo, 'docs/guide.md', '# Guide\n\nPlease login with your api key.\n')
+    const result = await run(['--base', 'main'], repo)
+
+    assert.equal(synced.code, 0, synced.stderr)
+    assert.equal(result.code, 3, result.stderr)
+    assert.deepEqual(summary(alerts(result.stdout)), ['docs/guide.md:3 Terms.Casing api key'])
+    assert.deepEqual(
+      warnings(result.stderr).map((warning) => [warning.code, warning.next]),
+      [['vocab_accepts_avoided_term', 'promptless-terms vale-sync --dry-run']],
+    )
+    assert.equal(runSummary(result.stderr).mode, 'vale_config')
+  })
+
+  it('warns once for each Vale config whose vocabulary accepts a term to avoid, when configs share that vocabulary', async () => {
+    const config = 'StylesPath = ../styles\nVocab = Acme\n\n[*.md]\nBasedOnStyles = Vale\n'
+    const repo = repository({ 'docs/.vale.ini': config, 'site/.vale.ini': config, 'styles/config/vocabularies/Acme/accept.txt': 'login\n' })
+    const docs = await api.run(['vale-sync', '--execute'], join(repo, 'docs'))
+    const site = await api.run(['vale-sync', '--execute'], join(repo, 'site'))
+    git(repo, 'add', '.')
+    git(repo, 'commit', '--quiet', '-m', 'Sync')
+    git(repo, 'switch', '--quiet', '-c', 'change')
+    write(repo, 'docs/guide.md', '# Guide\n\nPlease login first.\n')
+    write(repo, 'site/index.md', '# Site\n\nPlease login first.\n')
+    const result = await run(['--base', 'main'], repo)
+
+    assert.deepEqual([docs.code, site.code, result.code], [0, 0, 0], docs.stderr + site.stderr + result.stderr)
+    const found = warnings(result.stderr)
+    assert.deepEqual(
+      [found.map((warning) => [warning.code, warning.next]), new Set(found.map((warning) => warning.message)).size],
+      [
+        [
+          ['vocab_accepts_avoided_term', 'promptless-terms vale-sync --config docs/.vale.ini --dry-run'],
+          ['vocab_accepts_avoided_term', 'promptless-terms vale-sync --config site/.vale.ini --dry-run'],
+        ],
+        2,
+      ],
+    )
+  })
+
+  it('makes the vale-sync preview the next step when your vocabulary accepts a term to avoid, rather than a vale run that hides it', async () => {
+    const config = 'StylesPath = styles\nVocab = Acme\n\n[*.md]\nBasedOnStyles = Vale\n'
+    const repo = repository({
+      'docs/.vale.ini': config,
+      'docs/styles/config/vocabularies/Acme/accept.txt': 'login\n',
+      'site/.vale.ini': config,
+      'site/styles/config/vocabularies/Acme/accept.txt': 'Acme\n',
+    })
+    const docs = await api.run(['vale-sync', '--execute'], join(repo, 'docs'))
+    const site = await api.run(['vale-sync', '--execute'], join(repo, 'site'))
+    git(repo, 'switch', '--quiet', '-c', 'change')
+    write(repo, 'docs/guide.md', '# Guide\n\nPlease login first.\n')
+    const alone = await run(['--base', 'main'], repo)
+    write(repo, 'site/index.md', '# Site\n\nPlease login first.\n')
+    const both = await run(['--base', 'main'], repo)
+
+    assert.deepEqual([docs.code, site.code], [0, 0], docs.stderr + site.stderr)
+    assert.deepEqual(
+      [runSummary(alone.stderr).next, runSummary(both.stderr).next],
+      ['promptless-terms vale-sync --config docs/.vale.ini --dry-run', 'promptless-terms vale-sync --config docs/.vale.ini --dry-run'],
+    )
   })
 
   it('suggests vale-sync without asking to write on a terminal', async () => {

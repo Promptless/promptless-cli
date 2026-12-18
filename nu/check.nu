@@ -215,10 +215,33 @@ def changed-lines [files: list<string>, changed: table, cwd: string]: nothing ->
     } | append 0 | math sum
 }
 
-# How lint runs with the repository's Vale setup, or null for none: mode (vale_config or
-# standalone), terms (synced or standalone), next (the next step as a command) and next_note (as
-# a sentence), and the warnings that say why lint ran without the team's config.
-def lint-plan [setup: oneof<record, nothing>, top: string]: nothing -> record {
+# `word` as one word of a POSIX shell command: as it is when it holds only characters the shell
+# leaves alone, and in single quotes otherwise.
+def shell-word [word: string]: nothing -> string {
+    if $word =~ '^[A-Za-z0-9_./@%+=:,-]+$' { $word } else { $"'($word | str replace --all "'" "'\\''")'" }
+}
+
+# The commands for the config `setup`, as {preview, execute, vale}: the vale-sync preview and
+# write, and the `vale` run that checks with that config. They are plain when vale-sync and Vale
+# find that config from the working directory itself, which `own` is, and otherwise name it with
+# --config, or cd into its directory first.
+def sync-commands [setup: record, own: oneof<string, nothing>]: nothing -> record {
+    if $own != null and (valeconf located $own) == $setup.path {
+        return {preview: "promptless-terms vale-sync --dry-run", execute: "promptless-terms vale-sync --execute", vale: "vale ."}
+    }
+    let config = (shell-word (valeconf relative-located $env.PWD $setup.path))
+    {
+        preview: $"promptless-terms vale-sync --config ($config) --dry-run"
+        execute: $"promptless-terms vale-sync --config ($config) --execute"
+        vale: $"cd (shell-word (valeconf relative $env.PWD $setup.directory)) && vale ."
+    }
+}
+
+# How lint runs with one Vale setup, or null for none: mode (vale_config or standalone), terms
+# (synced or standalone), next (the next step as a command) and next_note (as a sentence), and
+# the warnings that say why lint ran without the team's config. `own` is the config vale-sync and
+# Vale find from the working directory, which the commands in next and the warnings need not name.
+def lint-plan [setup: oneof<record, nothing>, top: string, own: oneof<string, nothing>]: nothing -> record {
     if $setup == null {
         return {
             mode: standalone
@@ -228,6 +251,7 @@ def lint-plan [setup: oneof<record, nothing>, top: string]: nothing -> record {
             warnings: []
         }
     }
+    let sync = (sync-commands $setup $own)
     # A synced style no section applies checks nothing, so lint runs as for a missing one.
     let state = if $setup.state == "synced" and not (valeconf applies-terms $setup) { "missing" } else { $setup.state }
     match $state {
@@ -235,7 +259,7 @@ def lint-plan [setup: oneof<record, nothing>, top: string]: nothing -> record {
             {
                 mode: vale_config
                 terms: synced
-                next: "vale ."
+                next: $sync.vale
                 next_note: "your Vale setup applies the Terms style, so `vale` checks these terms in your editor and in CI too."
                 warnings: []
             }
@@ -254,15 +278,60 @@ def lint-plan [setup: oneof<record, nothing>, top: string]: nothing -> record {
             {
                 mode: standalone
                 terms: standalone
-                next: "promptless-terms vale-sync --dry-run"
+                next: $sync.preview
                 next_note: null
                 warnings: [{
                     code: terms_style_not_synced
-                    message: $"This repository has a Vale config \(($setup.shown)) without the Terms style, so lint checked the term base alone, without your Vale config. Add your term base to your Vale setup, so `vale`, your editor, and CI check it: run `promptless-terms vale-sync --dry-run` to see the change, then `promptless-terms vale-sync --execute`."
-                    next: "promptless-terms vale-sync --dry-run"
+                    message: $"This repository has a Vale config \(($setup.shown)) without the Terms style, so lint checked the term base alone, without your Vale config. Add your term base to your Vale setup, so `vale`, your editor, and CI check it: run `($sync.preview)` to see the change, then `($sync.execute)`."
+                    next: $sync.preview
                 }]
             }
         }
+    }
+}
+
+# The files grouped by the Vale config each is checked with, the one `vale` uses for it. Vale
+# finds its config from the working directory alone, so when there is one there, `own`, every
+# file uses it. Otherwise each file uses its nearest config, the one Vale finds when run from the
+# file's directory, up to the top of the repository `top`. One row per config, with setup (null
+# for the files without one), plan, and files, ordered by the configs' paths, with the files
+# without one last. `cwd` is the directory the files are named from.
+def config-groups [files: list<string>, cwd: string, top: string, own: oneof<string, nothing>]: nothing -> table {
+    if $own != null and ($files | is-not-empty) {
+        let setup = (valeconf setup $own $top)
+        return [{setup: $setup, plan: (lint-plan $setup $top $own), files: $files}]
+    }
+    let directories = ($files | each {|file| $cwd | path join $file | path dirname } | uniq
+        | each {|directory| {directory: $directory, config: (valeconf find-config $directory $top | default "")} })
+    let keyed = ($files | each {|file|
+        let directory = ($cwd | path join $file | path dirname)
+        {file: $file, config: ($directories | where directory == $directory).0.config}
+    })
+    let groups = ($keyed | each {|row| $row.config } | uniq | each {|config|
+        let setup = if $config == "" { null } else { valeconf setup $config $top }
+        {setup: $setup, plan: (lint-plan $setup $top $own), files: ($keyed | where config == $config | each {|row| $row.file })}
+    })
+    $groups | where setup != null | sort-by {|group| $group.setup.shown } | append ($groups | where setup == null)
+}
+
+# The summary fields that describe how lint ran with the Vale configs of `groups`: configs, one
+# {config, mode, terms, files} per group, and mode, config, terms, and next for the whole run. For
+# one group they are its own. For several, mode and terms are the value every group shares, or
+# `mixed`, config is null, and next is the next step of the first group that warns, else of the
+# first group that has one.
+def describe-groups [groups: table]: nothing -> record {
+    let configs = ($groups | each {|group|
+        {config: (if $group.setup == null { null } else { $group.setup.shown }), mode: $group.plan.mode, terms: $group.plan.terms, files: ($group.files | length)}
+    })
+    let shared = {|values| let distinct = ($values | uniq); if ($distinct | length) == 1 { $distinct.0 } else { "mixed" } }
+    let warned = ($groups | where {|group| ($group.plan.warnings | is-not-empty) and $group.plan.next != null })
+    let next = if ($warned | is-not-empty) { $warned.0.plan.next } else { ($groups | where {|group| $group.plan.next != null }).0?.plan?.next? }
+    {
+        mode: (do $shared $configs.mode)
+        config: (if ($configs | length) == 1 { $configs.0.config } else { null })
+        terms: (do $shared $configs.terms)
+        next: $next
+        configs: $configs
     }
 }
 
@@ -283,21 +352,28 @@ export def lint-run [
     let targets = if $base != null { changed-targets $base } else { path-targets $paths }
     let files = ($targets.files | where {|file| readable $file })
     let top = ($targets.repo | default $env.PWD)
-    let found = (valeconf find-config $env.PWD $top)
-    let setup = if $found == null { null } else { valeconf setup $found $top }
-    let plan = (lint-plan $setup $top)
+    let own = (valeconf find-config $env.PWD $top)
+    let groups = (config-groups $files $targets.cwd $top $own)
+    # Without files, the summary describes the config found from the working directory.
+    let described = if ($groups | is-empty) {
+        let setup = if $own == null { null } else { valeconf setup $own $top }
+        describe-groups [{setup: $setup, plan: (lint-plan $setup $top $own), files: []}] | merge {configs: []}
+    } else {
+        describe-groups $groups
+    }
     let lines = if $base == null or $all_lines { null } else { changed-lines $files $targets.changed $targets.cwd }
     let summary = {
-        mode: $plan.mode
-        config: (if $setup == null { null } else { $setup.shown })
-        terms: $plan.terms
+        mode: $described.mode
+        config: $described.config
+        terms: $described.terms
         collection: null
         entries: 0
         files: ($files | length)
         lines: $lines
         alerts: 0
         errors: 0
-        next: $plan.next
+        next: $described.next
+        configs: $described.configs
     }
     let empty = {alerts: [], warnings: [], summary: $summary}
     if ($files | is-empty) {
@@ -308,10 +384,11 @@ export def lint-run [
         return ($empty | insert report [$NO_APPROVED])
     }
     let collection = (choose-collection $given_collection $targets.repo $tbx)
-    let entries = ($tbx | valeconf tbx-entries $collection | length)
+    let entry_rows = ($tbx | valeconf tbx-entries $collection)
+    let entries = ($entry_rows | length)
     let work = (mktemp --directory --tmpdir "promptless-terms-lint.XXXXXX")
     let result = try {
-        check $files $targets $tbx $collection $setup $plan $work
+        check $groups $targets $tbx $collection $entry_rows $top $own $work
     } catch {|error|
         rm --recursive --force $work
         error make {msg: $error.msg}
@@ -321,70 +398,137 @@ export def lint-run [
     if $result == null {
         return ($empty | merge {summary: $summary} | insert report [(no-rules $collection)])
     }
+    let groups = $result.groups
     let alerts = ($result.output | lint alerts (if $all_lines { null } else { $targets.changed }) | where {|alert| $alert.check starts-with "Terms." })
     let errors = ($alerts | where severity == error | length)
     let warnings = ($alerts | where severity != error | length)
     let scope = if $collection == null { "every collection" } else { $collection }
     let checked = if $lines == null { count ($files | length) file } else { $"(count ($files | length) file) \((count $lines 'changed line'))" }
-    let setup_used = if $result.plan.mode == "vale_config" { $" with your Vale config ($setup.shown)" } else { "" }
+    let used = ($groups | where {|group| $group.plan.mode == "vale_config" })
+    let alone = ($groups | where {|group| $group.plan.mode == "standalone" } | each {|group| $group.files } | flatten | length)
+    let setup_used = if ($used | is-empty) { "" } else if ($groups | length) == 1 { $" with your Vale config ($used.0.setup.shown)" } else {
+        let configs = ($used | each {|group| $"($group.setup.shown) \((count ($group.files | length) file))" } | str join ", ")
+        let alone_text = if $alone > 0 { $" and the Terms style alone \((count $alone file))" } else { "" }
+        $" with your Vale (if ($used | length) == 1 { 'config' } else { 'configs' }) ($configs)($alone_text)"
+    }
     let found_text = if ($alerts | is-empty) { "no alerts" } else {
         [(if $errors > 0 { count $errors 'error' }) (if $warnings > 0 { count $warnings 'warning' })] | compact | str join ", "
     }
+    let described = (describe-groups $groups)
+    # The note on files under no Vale config says to set Vale up, so it is left out once a file has one.
+    let noted = if ($groups | any {|group| $group.setup != null }) { $groups | where setup != null } else { $groups }
     {
         alerts: $alerts
-        report: ([$"checked ($checked) against (count $entries 'approved term') for ($scope)($setup_used): ($found_text)." $result.plan.next_note] | compact)
-        warnings: $result.plan.warnings
-        summary: ($summary | merge {terms: $result.plan.terms, next: $result.plan.next, alerts: ($alerts | length), errors: $errors})
+        report: ([$"checked ($checked) against (count $entries 'approved term') for ($scope)($setup_used): ($found_text)."] | append ($noted | each {|group| $group.plan.next_note } | compact | uniq))
+        warnings: ($groups | each {|group| $group.plan.warnings } | flatten)
+        summary: ($summary | merge {terms: $described.terms, next: $described.next, configs: $described.configs, alerts: ($alerts | length), errors: $errors})
     }
 }
 
-# Render the term base and run Vale on `files`: with lint's own config when `plan` is
-# standalone, and with the team's config when the repository has a synced Terms style. A synced
-# style older than the term base is checked from a copy of the StylesPath that holds the fresh
-# render, and the plan gains the terms_style_stale warning. Returns {output, plan}, or null when
-# no entry applies to `collection`.
-def check [files: list<string>, targets: record, tbx: string, collection: oneof<string, nothing>, setup: oneof<record, nothing>, plan: record, work: string]: nothing -> oneof<record, nothing> {
+# Render the term base once, and run Vale on the files of each of `groups`: once with lint's own
+# config for every file of a standalone group, and once with the team's config for each group
+# with a synced Terms style. `entries` are the term base's entries for `collection`, and `top`
+# the repository. Returns {output, groups}, with each group's plan as it ran, or null when no
+# entry applies to `collection`.
+def check [groups: table, targets: record, tbx: string, collection: oneof<string, nothing>, entries: table, top: string, own: oneof<string, nothing>, work: string]: nothing -> oneof<record, nothing> {
     let fresh = (render $tbx $collection $work (tool manni PROMPTLESS_MANNI manni_unavailable))
     if $fresh == null { return null }
     let vale = (tool vale PROMPTLESS_VALE vale_unavailable)
     let home = ($work | path join home)
-    if $plan.mode == "standalone" {
+    let alone = ($groups | where {|group| $group.plan.mode == "standalone" } | each {|group| $group.files } | flatten)
+    mut output = {}
+    if ($alone | is-not-empty) {
         let config = ($work | path join vale.ini)
         lint vale-config ($fresh | path dirname) | save $config
-        return {output: (run-vale $vale $config $targets.cwd $files $home null), plan: $plan}
+        $output = (run-vale $vale $config $targets.cwd $alone $home null)
     }
+    mut checked = []
+    for group in ($groups | enumerate) {
+        if $group.item.plan.mode == "standalone" {
+            $checked = ($checked | append $group.item)
+            continue
+        }
+        let ran = (check-with-config $group.item $targets $fresh $entries $top $vale $home $own ($work | path join $"team-($group.index)"))
+        $output = ($output | merge $ran.output)
+        $checked = ($checked | append ($group.item | merge {plan: $ran.plan}))
+    }
+    {output: $output, groups: $checked}
+}
+
+# Run Vale with the team's config on the files of `group`, which has a synced Terms style. A
+# synced style older than the fresh render in `fresh` is checked from a copy of the StylesPath in
+# `work` that holds the fresh render, and the plan gains the terms_style_stale warning. The plan
+# also gains a vocab_accepts_avoided_term warning for each term to avoid in `entries` that the
+# config's vocabularies accept, which Vale then never reports, and its next step becomes the
+# vale-sync preview, which lists them. Returns {output, plan}.
+def check-with-config [group: record, targets: record, fresh: string, entries: table, top: string, vale: string, home: string, own: oneof<string, nothing>, work: string]: nothing -> record {
+    let setup = $group.setup
+    let sync = (sync-commands $setup $own)
+    let accepted = (valeconf vocabulary-conflicts $entries $setup.styles (vocabularies-of (resolved-config $vale $setup)) $top
+        | where code == vocab_accepts_avoided_term
+        | each {|conflict| {code: $conflict.code, message: $"With your Vale config ($setup.shown), ($conflict.message)", next: $sync.preview} })
     let current = (valeconf digest $fresh) == (valeconf digest $setup.terms)
-    let config = if $current { $setup.config } else {
-        let styles = ($work | path join team-styles)
+    let config = if $current { $setup.path } else {
+        let styles = ($work | path join styles)
+        mkdir $work
         cp --recursive $setup.styles $styles
         rm --recursive --force ($styles | path join Terms)
         cp --recursive $fresh ($styles | path join Terms)
         let styles_line = ($setup.rows | where section == null and key == "StylesPath").0.line
         let text = ($setup.text | lines | enumerate | each {|line| if $line.index + 1 == $styles_line { $"StylesPath = ($styles)" } else { $line.item } } | str join "\n")
-        let config = ($work | path join team.vale.ini)
+        let config = ($work | path join vale.ini)
         $text | save $config
         $config
     }
     # Vale matches a section's glob against the path it is given, so the files are named from the
     # config's directory, where the team runs vale, and mapped back to lint's paths afterward.
-    let named = ($files | each {|file| {file: $file, vale: (valeconf relative $setup.directory ($targets.cwd | path join $file))} })
+    let named = ($group.files | each {|file| {file: $file, vale: (valeconf relative $setup.directory ($targets.cwd | path join $file))} })
     let output = (run-vale $vale $config $setup.directory $named.vale $home $setup.shown
         | transpose vale found
-        | each {|group| {($named | where vale == $group.vale).0.file: $group.found} }
-        | reduce --fold {} {|group, all| $all | merge $group })
-    let plan = if $current { $plan } else {
-        $plan | merge {
+        | each {|found| {($named | where vale == $found.vale).0.file: $found.found} }
+        | reduce --fold {} {|found, all| $all | merge $found })
+    let plan = if $current { $group.plan } else {
+        $group.plan | merge {
             terms: fresh_render
-            next: "promptless-terms vale-sync --dry-run"
+            next: $sync.preview
             next_note: null
             warnings: [{
                 code: terms_style_stale
-                message: $"The Terms style in (valeconf relative $targets.cwd $setup.terms) differs from the term base, so lint checked with the current approved entries. Run `promptless-terms vale-sync --execute` to update it, and commit it again if Git tracks it."
-                next: "promptless-terms vale-sync --dry-run"
+                message: $"The Terms style in (valeconf relative $targets.cwd $setup.terms), which your Vale config ($setup.shown) applies, differs from the term base, so lint checked with the current approved entries. Run `($sync.execute)` to update it, and commit it again if Git tracks it."
+                next: $sync.preview
             }]
         }
     }
-    {output: $output, plan: $plan}
+    let next = if ($accepted | is-empty) { $plan.next } else { $sync.preview }
+    {output: $output, plan: ($plan | merge {next: $next, warnings: ($plan.warnings | append $accepted)})}
+}
+
+# The config of `setup` as Vale reads it, from `vale ls-config` with the Vale binary `vale`,
+# which includes the sections and vocabularies of packages.
+def resolved-config [vale: string, setup: record]: nothing -> record {
+    let listed = do {
+        cd $setup.directory
+        ^$vale --no-global $"--config=($setup.path)" ls-config | complete
+    }
+    if $listed.exit_code != 0 {
+        let reason = ($listed.stderr | default '' | ansi strip | str trim)
+        error make {msg: $"vale_failed: Vale could not read ($setup.shown). When it names styles, packages, or vocabularies that aren't there yet, run `vale sync` first. Vale said: ($reason)"}
+    }
+    $listed.stdout | from json
+}
+
+# The vocabularies a config Vale resolved uses, in every section.
+def vocabularies-of [resolved: record]: nothing -> list<string> {
+    $resolved.Vocab? | default [] | append ($resolved.SVocab? | default {} | values | flatten)
+}
+
+# The codes of the problems --execute refuses to write with. A preview, --dry-run, and --check
+# keep reading and comparing the config, report each as a warning, and mark the plan blocked.
+export const REFUSALS = [config_outside_repo styles_path_outside_repo shared_config_styles_path]
+
+# Raise the first of `refusals`, each a warning whose code is in REFUSALS, when `execute` is set.
+def refuse [refusals: list<record>, execute: bool]: nothing -> nothing {
+    if $execute and ($refusals | is-not-empty) { error make {msg: $"($refusals.0.code): ($refusals.0.message)"} }
 }
 
 # Preview by default, including for callers of the Nushell module.
@@ -406,8 +550,8 @@ export def vale-sync [
         error make {msg: "not_a_git_repo: vale-sync writes into the Vale setup of a Git repository. Run it inside the repository."}
     }
     let config_path = if $config != null {
-        if ($config | path type) != "file" { error make {msg: $"bad_arguments: There is no Vale config at ($config)."} }
-        if not (valeconf inside $config $top) { error make {msg: $"bad_arguments: ($config) is outside the repository. Pass a Vale config inside it."} }
+        if not (valeconf is-file $config) { error make {msg: $"bad_arguments: There is no Vale config at ($config)."} }
+        if not (valeconf named-inside $config $top) { error make {msg: $"bad_arguments: ($config) is outside the repository. Pass a Vale config inside it."} }
         $config
     } else {
         valeconf find-config $env.PWD $top
@@ -415,8 +559,15 @@ export def vale-sync [
     if $config_path == null {
         error make {msg: "no_vale_config: There is no Vale config (.vale.ini) in this directory, its parents in the repository, or --config. `promptless-terms lint` checks terms without one. To keep checking terms with Vale, set up Vale (https://vale.sh/docs) and run vale-sync again."}
     }
-    let setup = (valeconf setup $config_path $top)
-    if $setup.state == "foreign" and ($setup.terms == null or ($setup.terms | path type) != "dir") { error make {msg: (valeconf name-taken $setup $top)} }
+    let setup = (valeconf setup $config_path $top --within-repo)
+    # The config is named inside the repository, so one that is outside it is reached through a
+    # link: the config, a link it leads to, or a directory on its path.
+    let refusals = if (valeconf inside $setup.config $top) { [] } else {
+        let named = if $config != null { $config } else { $setup.shown }
+        [{code: config_outside_repo, message: $"The Vale config ($named) links to ($setup.config), outside the repository. vale-sync writes only inside the repository, so --execute refuses to write. Add Terms to that config yourself, or pass --config with a Vale config inside this repository.", next: null}]
+    }
+    refuse $refusals $execute
+    if $setup.state == "foreign" and ($setup.terms == null or not (valeconf inside $setup.terms $top) or ($setup.terms | path type) != "dir") { error make {msg: (valeconf name-taken $setup $top)} }
     let styles_path = if $setup.styles == null {
         $styles_path | default $valeconf.DEFAULT_STYLES_PATH
     } else if $styles_path != null {
@@ -425,30 +576,44 @@ export def vale-sync [
         null
     }
     let styles = if $styles_path == null { $setup.styles } else { valeconf real ($setup.directory | path join $styles_path) }
-    if not (valeconf inside $styles $top) {
-        let fix = if $styles_path == null { $"Point StylesPath in ($setup.shown) at a directory in this repository." } else { "Pass --styles-path with a directory in this repository." }
-        error make {msg: $"styles_path_outside_repo: The styles directory ($styles) is outside the repository, and vale-sync writes only inside it. ($fix)"}
-    }
     let terms = ($styles | path join Terms)
-    if not (valeconf inside $terms $top) {
-        error make {msg: $"styles_path_outside_repo: The Terms directory in ($setup.shown)'s StylesPath leads outside the repository, and vale-sync writes only inside it. Make (valeconf relative $top $styles)/Terms a directory in this repository."}
+    # A preview never reads a styles folder outside the repository, so it compares without one.
+    let reachable = (valeconf inside $styles $top) and (valeconf inside $terms $top)
+    let refusals = if $reachable { $refusals } else {
+        let message = if not (valeconf inside $styles $top) {
+            let fix = if $styles_path == null { $"Point StylesPath in ($setup.shown) at a directory in this repository." } else { "Pass --styles-path with a directory in this repository." }
+            $"The styles directory ($styles) is outside the repository. vale-sync writes only inside the repository, so --execute refuses to write, and the preview leaves that directory out of its comparison. ($fix)"
+        } else {
+            $"The Terms directory in ($setup.shown)'s StylesPath leads outside the repository. vale-sync writes only inside the repository, so --execute refuses to write, and the preview leaves that directory out of its comparison. Make (valeconf relative $top $styles)/Terms a directory in this repository."
+        }
+        $refusals | append {code: styles_path_outside_repo, message: $message, next: null}
     }
-    let setup = ($setup | merge {marker: (valeconf marker-of $terms), terms: $terms})
-    let foreign = ($terms | path exists) and $setup.marker == null
+    # Vale resolves StylesPath from the directory of the path it reads the config from, so each
+    # path that reads this config must reach the styles folder vale-sync writes Terms into.
+    let declared = if $styles_path != null { $styles_path } else { ($setup.rows | where section == null and key == "StylesPath").0.value }
+    let folders = (valeconf readers $top $setup.config $setup.path | each {|reader|
+        {reader: $reader, styles: (valeconf real ($reader | path dirname | path join $declared))}
+    })
+    let refusals = if ($folders.styles | uniq | length) == 1 { $refusals } else {
+        let paths = ($folders | each {|folder| $"(valeconf relative-located $top $folder.reader) uses (valeconf relative $top $folder.styles)" } | str join ", ")
+        let named = if $styles_path == null { "its StylesPath" } else { $"the StylesPath vale-sync adds, ($styles_path)," }
+        $refusals | append {
+            code: shared_config_styles_path
+            message: $"Several paths in this repository read the Vale config file (valeconf relative $top $setup.config), and ($named) leads them to different styles folders: ($paths). vale-sync writes the Terms style into one folder, so `vale` would fail from the others, and --execute refuses to write. Give the config a StylesPath that leads to one folder from each of these paths, or pass --config with a Vale config that only one folder reads, such as a copy in place of a link."
+            next: null
+        }
+    }
+    refuse $refusals $execute
+    let setup = ($setup | merge {marker: (if $reachable { valeconf marker-of $terms }), terms: $terms})
+    let foreign = $reachable and ($terms | path exists) and $setup.marker == null
     if $foreign and not $preview {
         error make {msg: (valeconf name-taken ($setup | merge {terms: $terms}) $top)}
     }
 
     let vale = (tool vale PROMPTLESS_VALE vale_unavailable)
-    let listed = do {
-        cd $setup.directory
-        ^$vale --no-global $"--config=($setup.config)" ls-config | complete
-    }
-    if $listed.exit_code != 0 {
-        let reason = ($listed.stderr | default '' | ansi strip | str trim)
-        error make {msg: $"vale_failed: Vale could not read ($setup.shown). When it names styles, packages, or vocabularies that aren't there yet, run `vale sync` first. Vale said: ($reason)"}
-    }
-    let resolved = ($listed.stdout | from json)
+    # `vale ls-config` reads the StylesPath, so a plan without a reachable one goes without the
+    # sections and vocabularies of packages.
+    let resolved = if $reachable { resolved-config $vale $setup } else { {} }
 
     let tbx = (approved-tbx)
     let chosen = (choose-collection $collection $top $tbx)
@@ -460,12 +625,14 @@ export def vale-sync [
     let manni = (tool manni PROMPTLESS_MANNI manni_unavailable)
     let work = (mktemp --directory --tmpdir "promptless-terms-vale-sync.XXXXXX")
     let result = try {
-        sync-plan $setup $resolved $styles $styles_path $terms $tbx $chosen $entries $top $work $allow_conflicts $manni
+        sync-plan $setup $resolved $styles $styles_path $terms $reachable $tbx $chosen $entries $top $work $allow_conflicts $manni
     } catch {|error|
         rm --recursive --force $work
         error make {msg: $error.msg}
     }
-    let plan = $result.plan
+    let plan = if ($refusals | is-empty) { $result.plan } else {
+        $result.plan | merge {warnings: ($refusals | append $result.plan.warnings), blocked: true}
+    }
     if not $execute or $plan.current {
         rm --recursive --force $work
         return ($plan | insert applied false)
@@ -537,7 +704,8 @@ def write-style [terms: string, remove: list<string>, result: record, setup: rec
 
 # The plan of a sync: render the term base into `work` with the manni binary `manni`, compare it
 # with the Terms directory `terms`, the config, and the team's rules, and return {plan, fresh,
-# marker, hashes}. vale-sync adds the generator and manni's version to `marker` when
+# marker, hashes}. When `reachable` is false, the StylesPath `styles` leads outside the
+# repository, so the plan reads nothing in it: no rules, vocabularies, or Terms files. vale-sync adds the generator and manni's version to `marker` when
 # it writes.
 def sync-plan [
     setup: record
@@ -545,6 +713,7 @@ def sync-plan [
     styles: string
     styles_path: oneof<string, nothing>
     terms: string
+    reachable: bool
     tbx: string
     collection: oneof<string, nothing>
     entries: table
@@ -553,7 +722,7 @@ def sync-plan [
     allow_conflicts: bool
     manni: string
 ]: nothing -> oneof<record, nothing> {
-    let foreign = ($terms | path exists) and $setup.marker == null
+    let foreign = $reachable and ($terms | path exists) and $setup.marker == null
     let fresh = (render $tbx $collection $work $manni)
     let fresh = if $fresh != null { $fresh } else {
         let empty = ($work | path join empty)
@@ -562,11 +731,11 @@ def sync-plan [
     }
     let rules = (valeconf rule-files $fresh)
     let fresh_digest = (valeconf digest $fresh)
-    let hashes = (valeconf hashes $terms)
+    let hashes = if $reachable { valeconf hashes $terms } else { {} }
     let generated = (valeconf verified $terms $setup.marker $hashes)
     let fresh_hashes = (valeconf hashes $fresh)
     let collisions = ($rules | where {|file|
-        $file not-in $generated and (($terms | path join $file | path type) != null)
+        $reachable and $file not-in $generated and (($terms | path join $file | path type) != null)
     })
     let edited = not $foreign and (($collisions | is-not-empty) or ($setup.marker != null and $setup.marker.rule_hashes? == null and (valeconf digest $terms) != $setup.marker.rules_sha256))
     let changes = if $setup.marker == null or $setup.marker.snapshot? != null {
@@ -586,8 +755,11 @@ def sync-plan [
         | append ($resolved.GBaseStyles? | default [])
         | append ($resolved.SBaseStyles? | default {} | values | flatten))
     let names = if $foreign { $names | append Terms } else { $names }
-    let vocabularies = ($resolved.Vocab? | default [] | append ($resolved.SVocab? | default {} | values | flatten))
-    let overlaps = (valeconf overlaps $entries $styles $names $vocabularies $top $generated)
+    let overlaps = if $reachable {
+        valeconf overlaps $entries $styles $names (vocabularies-of $resolved) $top $generated
+    } else {
+        {conflicts: [], proposable: [], not_compared: {rules: 0, files: []}}
+    }
     let deleted = if ($overlaps.proposable | is-empty) { [] } else {
         (call (credential) GET "/term-deletions").deleted
     }
@@ -595,9 +767,9 @@ def sync-plan [
 
     # A file can be untracked even when no ignore pattern matches it.
     let outputs = ($rules | append $valeconf.MARKER | each {|file| $shown_terms | path join $file })
-    let indexed = (git-in $top internal_error --literal-pathspecs ls-files -z -- ...$outputs | split row (char nul) | compact --empty)
-    let tracked = ($indexed | length) == ($outputs | length)
-    let ignored = (^git -C $top check-ignore -- ...$outputs | complete).exit_code == 0
+    let indexed = if $reachable { git-in $top internal_error --literal-pathspecs ls-files -z -- ...$outputs | split row (char nul) | compact --empty } else { [] }
+    let tracked = $reachable and ($indexed | length) == ($outputs | length)
+    let ignored = $reachable and (^git -C $top check-ignore -- ...$outputs | complete).exit_code == 0
     let others = (valeconf other-configs $top $setup.config $styles)
     mut warnings = []
     if ($configured.opted_out | is-not-empty) {
@@ -618,7 +790,7 @@ def sync-plan [
         $warnings = ($warnings | append {code: terms_style_name_taken, message: $"($shown_terms) belongs to your team. Comparison only. No files or config changes planned.", next: null})
     } else if $compare_only {
         $warnings = ($warnings | append {code: no_rules, message: (no-rules $collection), next: null})
-    } else if not $tracked and not $ignored {
+    } else if $reachable and not $tracked and not $ignored {
         $warnings = ($warnings | append {
             code: terms_style_untracked
             message: $"Git does not track all generated files in ($shown_terms). To share the style, review and commit the generated files and config."
@@ -630,7 +802,7 @@ def sync-plan [
             message: $"Git ignores one or more generated files in ($shown_terms). In CI, run `promptless-terms vale-sync --execute` before `vale`, with PROMPTLESS_CLI_API_SECRET set."
             next: null
         })
-    } else {
+    } else if $reachable {
         $warnings = ($warnings | append {
             code: terms_style_tracked
             message: $"Git tracks ($shown_terms), so the files show as changes, and committing them is your choice. Run `promptless-terms vale-sync --check` in CI to catch stale rules."

@@ -3,7 +3,7 @@
 // serves a TBX term base. Vale and manni are real. See test-support.ts.
 
 import assert from 'node:assert/strict'
-import { chmodSync, existsSync, mkdtempSync, readFileSync, readdirSync } from 'node:fs'
+import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, symlinkSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { after, before, describe, it } from 'node:test'
@@ -406,6 +406,126 @@ describe('promptless-terms vale-sync', () => {
     )
   })
 
+  it('refuses to write a config that links outside the repository, warns in every preview, and leaves its target alone', async () => {
+    const shared = mkdtempSync(join(tmpdir(), 'shared-vale-'))
+    write(shared, '.vale.ini', CONFIG)
+    const repo = repository(NO_CONFLICTS)
+    symlinkSync(join(shared, '.vale.ini'), join(repo, '.vale.ini'))
+    git(repo, 'add', '.vale.ini')
+    git(repo, 'commit', '--quiet', '-m', 'Link the shared config')
+    const refused = await Promise.all([sync(['--execute'], repo), sync(['--yes', '--config', '.vale.ini'], repo)])
+    const previews = await Promise.all([sync(['--dry-run'], repo), sync([], repo), sync(['--check'], repo)])
+    const proposal = await api.run(['propose', '--from-vale', '--dry-run'], repo)
+
+    assert.deepEqual(
+      refused.map((result) => [result.code, errorCode(result.stderr)]),
+      Array(2).fill([1, 'config_outside_repo']),
+    )
+    // --check exits 3 for a plan that isn't current, as for any blocked plan.
+    assert.deepEqual(
+      previews.map((result) => [result.code, warnings(result.stderr).map((warning) => warning.code)]),
+      [
+        [0, ['config_outside_repo']],
+        [0, ['config_outside_repo']],
+        [3, ['config_outside_repo']],
+      ],
+    )
+    const preview = JSON.parse(previews[0].stdout) as Plan
+    assert.deepEqual([preview.blocked, preview.warnings[0].code, preview.config_changes.length], [true, 'config_outside_repo', 1])
+    assert.deepEqual([proposal.code, warnings(proposal.stderr).map((warning) => warning.code)], [0, ['config_outside_repo']])
+    assert.equal(readFileSync(join(shared, '.vale.ini'), 'utf8'), CONFIG)
+    assert.deepEqual(readdirSync(shared), ['.vale.ini'])
+    assert.deepEqual(changed(repo), [])
+  })
+
+  it('refuses to write a config that reaches outside the repository through a chain of links or a linked directory, and warns in a preview', async () => {
+    const shared = mkdtempSync(join(tmpdir(), 'shared-vale-'))
+    write(shared, '.vale.ini', CONFIG)
+    const chained = repository(NO_CONFLICTS)
+    mkdirSync(join(chained, 'vale'))
+    symlinkSync(join(shared, '.vale.ini'), join(chained, 'vale/acme.ini'))
+    symlinkSync('vale/acme.ini', join(chained, '.vale.ini'))
+    const linked = repository(NO_CONFLICTS)
+    symlinkSync(shared, join(linked, 'linked'))
+    const results = await Promise.all([sync(['--execute'], chained), sync(['--execute', '--config', 'linked/.vale.ini'], linked)])
+    // The config's StylesPath leads to the folder beside it, outside the repository too.
+    const previews = await Promise.all([
+      sync(['--dry-run', '--format', 'json', '--config', 'linked/.vale.ini'], linked),
+      sync(['--check', '--config', 'linked/.vale.ini'], linked),
+    ])
+
+    assert.deepEqual(
+      results.map((result) => [result.code, errorCode(result.stderr)]),
+      Array(2).fill([1, 'config_outside_repo']),
+    )
+    assert.deepEqual(
+      previews.map((result) => [result.code, warnings(result.stderr).map((warning) => warning.code)]),
+      [
+        [0, ['config_outside_repo', 'styles_path_outside_repo']],
+        [3, ['config_outside_repo', 'styles_path_outside_repo']],
+      ],
+    )
+    const preview = JSON.parse(previews[0].stdout) as Plan
+    assert.deepEqual([preview.blocked, preview.conflicts], [true, []])
+    assert.equal(readFileSync(join(shared, '.vale.ini'), 'utf8'), CONFIG)
+    assert.deepEqual(readdirSync(shared), ['.vale.ini'])
+  })
+
+  it('edits the target of a config that links inside the repository, and resolves StylesPath from the link as Vale does', async () => {
+    const repo = repository({ 'vale/acme.ini': CONFIG, ...NO_CONFLICTS })
+    symlinkSync('vale/acme.ini', join(repo, '.vale.ini'))
+    const preview = await plan(repo)
+    const written = await sync(['--execute'], repo)
+
+    assert.deepEqual([(preview as unknown as { config: string }).config, preview.config_changes.length], ['.vale.ini', 1])
+    assert.equal(written.code, 0, written.stderr)
+    assert.ok(lstatSync(join(repo, '.vale.ini')).isSymbolicLink())
+    assert.equal(readFileSync(join(repo, 'vale/acme.ini'), 'utf8'), CONFIG.replace('BasedOnStyles = Vale, Acme\n', 'BasedOnStyles = Vale, Acme, Terms\n'))
+    assert.ok(existsSync(join(repo, 'styles/Terms/Casing.yml')))
+    assert.equal((await plan(repo)).current, true)
+  })
+
+  it('refuses to write a config that paths in different directories read, when its StylesPath leads them to different folders', async () => {
+    const config = '[*.md]\nBasedOnStyles = Vale\n'
+    const repo = repository({ '.vale.ini': config, 'docs/a.md': '# A\n' })
+    symlinkSync('../.vale.ini', join(repo, 'docs/.vale.ini'))
+    git(repo, 'add', 'docs/.vale.ini')
+    git(repo, 'commit', '--quiet', '-m', 'Share the config with docs')
+    const refused = await Promise.all([sync(['--execute', '--config', 'docs/.vale.ini'], repo), sync(['--execute'], repo)])
+    const previews = await Promise.all([sync(['--dry-run', '--format', 'json', '--config', 'docs/.vale.ini'], repo), sync(['--check'], join(repo, 'docs'))])
+
+    assert.deepEqual(
+      refused.map((result) => [result.code, errorCode(result.stderr)]),
+      Array(2).fill([1, 'shared_config_styles_path']),
+    )
+    assert.deepEqual(
+      previews.map((result) => [result.code, warnings(result.stderr).map((warning) => warning.code)]),
+      [
+        [0, ['shared_config_styles_path']],
+        [3, ['shared_config_styles_path']],
+      ],
+    )
+    const preview = JSON.parse(previews[0].stdout) as Plan
+    assert.deepEqual([preview.blocked, preview.warnings[0].code], [true, 'shared_config_styles_path'])
+    assert.equal(readFileSync(join(repo, '.vale.ini'), 'utf8'), config)
+    assert.deepEqual([existsSync(join(repo, '.vale')), existsSync(join(repo, 'docs/.vale'))], [false, false])
+    assert.deepEqual(changed(repo), [])
+  })
+
+  it('writes a config that paths in different directories read, when its StylesPath leads each to the same folder', async () => {
+    const repo = repository({ '.vale.ini': CONFIG, ...NO_CONFLICTS, 'docs/a.md': '# A\n' })
+    symlinkSync('../.vale.ini', join(repo, 'docs/.vale.ini'))
+    symlinkSync('../styles', join(repo, 'docs/styles'))
+    git(repo, 'add', 'docs')
+    git(repo, 'commit', '--quiet', '-m', 'Share the config and styles with docs')
+    const written = await sync(['--execute', '--config', 'docs/.vale.ini'], repo)
+
+    assert.equal(written.code, 0, written.stderr)
+    assert.equal(readFileSync(join(repo, '.vale.ini'), 'utf8'), CONFIG.replace('BasedOnStyles = Vale, Acme\n', 'BasedOnStyles = Vale, Acme, Terms\n'))
+    assert.ok(existsSync(join(repo, 'styles/Terms/Casing.yml')))
+    assert.deepEqual([(await plan(repo)).current, (await plan(join(repo, 'docs'))).current], [true, true])
+  })
+
   it('keeps the comments, order, and repeated keys of your config, and edits it once', async () => {
     const config = [
       '# Acme Vale setup',
@@ -506,7 +626,7 @@ describe('promptless-terms vale-sync', () => {
     const results = await Promise.all([
       sync(['--execute', '--check'], repo),
       sync(['--dry-run'], bare),
-      sync(['--dry-run'], outside),
+      sync(['--execute'], outside),
       sync(['--dry-run'], notRepo),
       sync(['--dry-run', '--yes'], repo),
       sync(['--dry-run', '--format', 'csv'], repo),
@@ -533,5 +653,11 @@ describe('promptless-terms vale-sync', () => {
     )
     assert.deepEqual(readdirSync(repo).sort(), ['.git', '.vale.ini', 'styles'])
     assert.deepEqual(changed(repo), [])
+    // A preview warns instead, and only --execute refuses.
+    const outsidePreview = await sync(['--dry-run', '--format', 'json'], outside)
+    assert.deepEqual(
+      [outsidePreview.code, warnings(outsidePreview.stderr).map((warning) => warning.code), (JSON.parse(outsidePreview.stdout) as Plan).blocked],
+      [0, ['styles_path_outside_repo'], true],
+    )
   })
 })
