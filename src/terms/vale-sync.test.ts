@@ -406,25 +406,33 @@ describe('promptless-terms vale-sync', () => {
     )
   })
 
-  it('refuses a config that links outside the repository in every mode, and leaves its target alone', async () => {
+  it('refuses to write a config that links outside the repository, warns in every preview, and leaves its target alone', async () => {
     const shared = mkdtempSync(join(tmpdir(), 'shared-vale-'))
     write(shared, '.vale.ini', CONFIG)
     const repo = repository(NO_CONFLICTS)
     symlinkSync(join(shared, '.vale.ini'), join(repo, '.vale.ini'))
     git(repo, 'add', '.vale.ini')
     git(repo, 'commit', '--quiet', '-m', 'Link the shared config')
-    const results = await Promise.all([
-      sync(['--execute'], repo),
-      sync(['--dry-run'], repo),
-      sync([], repo),
-      sync(['--check'], repo),
-      sync(['--execute', '--config', '.vale.ini'], repo),
-    ])
+    const refused = await Promise.all([sync(['--execute'], repo), sync(['--yes', '--config', '.vale.ini'], repo)])
+    const previews = await Promise.all([sync(['--dry-run'], repo), sync([], repo), sync(['--check'], repo)])
+    const proposal = await api.run(['propose', '--from-vale', '--dry-run'], repo)
 
     assert.deepEqual(
-      results.map((result) => [result.code, errorCode(result.stderr)]),
-      Array(5).fill([1, 'config_outside_repo']),
+      refused.map((result) => [result.code, errorCode(result.stderr)]),
+      Array(2).fill([1, 'config_outside_repo']),
     )
+    // --check exits 3 for a plan that isn't current, as for any blocked plan.
+    assert.deepEqual(
+      previews.map((result) => [result.code, warnings(result.stderr).map((warning) => warning.code)]),
+      [
+        [0, ['config_outside_repo']],
+        [0, ['config_outside_repo']],
+        [3, ['config_outside_repo']],
+      ],
+    )
+    const preview = JSON.parse(previews[0].stdout) as Plan
+    assert.deepEqual([preview.blocked, preview.warnings[0].code, preview.config_changes.length], [true, 'config_outside_repo', 1])
+    assert.deepEqual([proposal.code, warnings(proposal.stderr).map((warning) => warning.code)], [0, ['config_outside_repo']])
     assert.equal(readFileSync(join(shared, '.vale.ini'), 'utf8'), CONFIG)
     assert.deepEqual(readdirSync(shared), ['.vale.ini'])
     assert.deepEqual(changed(repo), [])

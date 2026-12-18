@@ -475,6 +475,10 @@ warnings:
     terms_style_untracked   Some generated files are outside the Git index
     terms_style_gitignored  Git ignores generated files. Run vale-sync --execute in CI.
     several_vale_configs    the repository has other Vale configs, which vale-sync left alone
+  A preview, --dry-run, --check, and \`promptless-terms propose --from-vale\` report a problem that
+  stops --execute as a warning with the code --execute fails with, list it first in the plan's
+  warnings, and set blocked: they still read your config and compare it with the term base.
+    config_outside_repo     your Vale config is a link to a file outside the repository
 
 examples:
   promptless-terms vale-sync                          # preview
@@ -489,8 +493,9 @@ exit codes:
         terms_conflicts            a rule of yours contradicts an entry: see --dry-run, or pass
                                    --allow-conflicts
         styles_path_outside_repo   StylesPath is outside the repository: point it inside
-        config_outside_repo        your Vale config is a link to a file outside the repository:
-                                   edit that config yourself, or pass --config with one inside
+        config_outside_repo        with --execute, your Vale config is a link to a file outside the
+                                   repository: edit that config yourself, or pass --config with
+                                   one inside
         not_a_git_repo             vale-sync writes only inside a Git repository
       and the codes \`promptless-terms lint\` lists
   2   usage error

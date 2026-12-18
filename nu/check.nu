@@ -517,6 +517,15 @@ def vocabularies-of [resolved: record]: nothing -> list<string> {
     $resolved.Vocab? | default [] | append ($resolved.SVocab? | default {} | values | flatten)
 }
 
+# The codes of the problems --execute refuses to write with. A preview, --dry-run, and --check
+# keep reading and comparing the config, report each as a warning, and mark the plan blocked.
+export const REFUSALS = [config_outside_repo]
+
+# Raise the first of `refusals`, each a warning whose code is in REFUSALS, when `execute` is set.
+def refuse [refusals: list<record>, execute: bool]: nothing -> nothing {
+    if $execute and ($refusals | is-not-empty) { error make {msg: $"($refusals.0.code): ($refusals.0.message)"} }
+}
+
 # Preview by default, including for callers of the Nushell module.
 export def vale-sync [
     --execute
@@ -546,11 +555,11 @@ export def vale-sync [
         error make {msg: "no_vale_config: There is no Vale config (.vale.ini) in this directory, its parents in the repository, or --config. `promptless-terms lint` checks terms without one. To keep checking terms with Vale, set up Vale (https://vale.sh/docs) and run vale-sync again."}
     }
     let setup = (valeconf setup $config_path $top)
-    # Checked before the plan, as StylesPath is, so a preview says that --execute would refuse.
-    if not (valeconf inside $setup.config $top) {
+    let refusals = if (valeconf inside $setup.config $top) { [] } else {
         let where = if $setup.path == $setup.config { $"The Vale config ($setup.config) is" } else { $"The Vale config ($setup.shown) is a link to ($setup.config)," }
-        error make {msg: $"config_outside_repo: ($where) outside the repository, and vale-sync writes only inside it. Add Terms to that config yourself, or pass --config with a Vale config inside this repository."}
+        [{code: config_outside_repo, message: $"($where) outside the repository. vale-sync writes only inside the repository, so --execute refuses to write. Add Terms to that config yourself, or pass --config with a Vale config inside this repository.", next: null}]
     }
+    refuse $refusals $execute
     if $setup.state == "foreign" and ($setup.terms == null or ($setup.terms | path type) != "dir") { error make {msg: (valeconf name-taken $setup $top)} }
     let styles_path = if $setup.styles == null {
         $styles_path | default $valeconf.DEFAULT_STYLES_PATH
@@ -592,7 +601,9 @@ export def vale-sync [
         rm --recursive --force $work
         error make {msg: $error.msg}
     }
-    let plan = $result.plan
+    let plan = if ($refusals | is-empty) { $result.plan } else {
+        $result.plan | merge {warnings: ($refusals | append $result.plan.warnings), blocked: true}
+    }
     if not $execute or $plan.current {
         rm --recursive --force $work
         return ($plan | insert applied false)
