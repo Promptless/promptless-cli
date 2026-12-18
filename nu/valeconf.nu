@@ -154,8 +154,10 @@ export def styles-of [value: string]: nothing -> list<string> {
 # and resolves StylesPath; path as shown from the top of the repository; its text and lines; the
 # StylesPath it names (as an absolute path, or null), the Terms directory under it, the vale-sync
 # marker there, and the state of the Terms style: `synced` (vale-sync wrote it), `foreign` (the
-# team's own style or package is named Terms), or `missing`.
-export def setup [config: string, top: string]: nothing -> record {
+# team's own style or package is named Terms), or `missing`. With `within_repo`, a Terms directory
+# outside `top` is left unread, as if it had no marker and didn't exist, as vale-sync never reads
+# outside the repository.
+export def setup [config: string, top: string, --within-repo]: nothing -> record {
     let path = (located $config)
     let config = (real $config)
     let directory = ($path | path dirname)
@@ -164,12 +166,13 @@ export def setup [config: string, top: string]: nothing -> record {
     let declared = ($rows | where section == null and key == "StylesPath").0?.value?
     let styles = if ($declared | is-empty) { null } else { real ($directory | path join $declared) }
     let terms = if $styles == null { null } else { $styles | path join Terms }
-    let marker = (marker-of $terms)
+    let readable = $terms != null and (not $within_repo or (inside $terms $top))
+    let marker = if $readable { marker-of $terms } else { null }
     let packaged = ($rows | where section == null and key == "Packages" | each {|row| styles-of $row.value } | flatten
         | any {|package| ($package | path basename | str replace --regex '\.zip$' '') == "Terms" })
     let state = if $marker != null {
         "synced"
-    } else if $packaged or ($terms != null and ($terms | path exists)) {
+    } else if $packaged or ($readable and ($terms | path exists)) {
         "foreign"
     } else {
         "missing"

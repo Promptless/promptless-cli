@@ -524,7 +524,7 @@ def vocabularies-of [resolved: record]: nothing -> list<string> {
 
 # The codes of the problems --execute refuses to write with. A preview, --dry-run, and --check
 # keep reading and comparing the config, report each as a warning, and mark the plan blocked.
-export const REFUSALS = [config_outside_repo shared_config_styles_path]
+export const REFUSALS = [config_outside_repo styles_path_outside_repo shared_config_styles_path]
 
 # Raise the first of `refusals`, each a warning whose code is in REFUSALS, when `execute` is set.
 def refuse [refusals: list<record>, execute: bool]: nothing -> nothing {
@@ -559,7 +559,7 @@ export def vale-sync [
     if $config_path == null {
         error make {msg: "no_vale_config: There is no Vale config (.vale.ini) in this directory, its parents in the repository, or --config. `promptless-terms lint` checks terms without one. To keep checking terms with Vale, set up Vale (https://vale.sh/docs) and run vale-sync again."}
     }
-    let setup = (valeconf setup $config_path $top)
+    let setup = (valeconf setup $config_path $top --within-repo)
     # The config is named inside the repository, so one that is outside it is reached through a
     # link: the config, a link it leads to, or a directory on its path.
     let refusals = if (valeconf inside $setup.config $top) { [] } else {
@@ -567,7 +567,7 @@ export def vale-sync [
         [{code: config_outside_repo, message: $"The Vale config ($named) links to ($setup.config), outside the repository. vale-sync writes only inside the repository, so --execute refuses to write. Add Terms to that config yourself, or pass --config with a Vale config inside this repository.", next: null}]
     }
     refuse $refusals $execute
-    if $setup.state == "foreign" and ($setup.terms == null or ($setup.terms | path type) != "dir") { error make {msg: (valeconf name-taken $setup $top)} }
+    if $setup.state == "foreign" and ($setup.terms == null or not (valeconf inside $setup.terms $top) or ($setup.terms | path type) != "dir") { error make {msg: (valeconf name-taken $setup $top)} }
     let styles_path = if $setup.styles == null {
         $styles_path | default $valeconf.DEFAULT_STYLES_PATH
     } else if $styles_path != null {
@@ -576,13 +576,17 @@ export def vale-sync [
         null
     }
     let styles = if $styles_path == null { $setup.styles } else { valeconf real ($setup.directory | path join $styles_path) }
-    if not (valeconf inside $styles $top) {
-        let fix = if $styles_path == null { $"Point StylesPath in ($setup.shown) at a directory in this repository." } else { "Pass --styles-path with a directory in this repository." }
-        error make {msg: $"styles_path_outside_repo: The styles directory ($styles) is outside the repository, and vale-sync writes only inside it. ($fix)"}
-    }
     let terms = ($styles | path join Terms)
-    if not (valeconf inside $terms $top) {
-        error make {msg: $"styles_path_outside_repo: The Terms directory in ($setup.shown)'s StylesPath leads outside the repository, and vale-sync writes only inside it. Make (valeconf relative $top $styles)/Terms a directory in this repository."}
+    # A preview never reads a styles folder outside the repository, so it compares without one.
+    let reachable = (valeconf inside $styles $top) and (valeconf inside $terms $top)
+    let refusals = if $reachable { $refusals } else {
+        let message = if not (valeconf inside $styles $top) {
+            let fix = if $styles_path == null { $"Point StylesPath in ($setup.shown) at a directory in this repository." } else { "Pass --styles-path with a directory in this repository." }
+            $"The styles directory ($styles) is outside the repository. vale-sync writes only inside the repository, so --execute refuses to write, and the preview leaves that directory out of its comparison. ($fix)"
+        } else {
+            $"The Terms directory in ($setup.shown)'s StylesPath leads outside the repository. vale-sync writes only inside the repository, so --execute refuses to write, and the preview leaves that directory out of its comparison. Make (valeconf relative $top $styles)/Terms a directory in this repository."
+        }
+        $refusals | append {code: styles_path_outside_repo, message: $message, next: null}
     }
     # Vale resolves StylesPath from the directory of the path it reads the config from, so each
     # path that reads this config must reach the styles folder vale-sync writes Terms into.
@@ -600,14 +604,16 @@ export def vale-sync [
         }
     }
     refuse $refusals $execute
-    let setup = ($setup | merge {marker: (valeconf marker-of $terms), terms: $terms})
-    let foreign = ($terms | path exists) and $setup.marker == null
+    let setup = ($setup | merge {marker: (if $reachable { valeconf marker-of $terms }), terms: $terms})
+    let foreign = $reachable and ($terms | path exists) and $setup.marker == null
     if $foreign and not $preview {
         error make {msg: (valeconf name-taken ($setup | merge {terms: $terms}) $top)}
     }
 
     let vale = (tool vale PROMPTLESS_VALE vale_unavailable)
-    let resolved = (resolved-config $vale $setup)
+    # `vale ls-config` reads the StylesPath, so a plan without a reachable one goes without the
+    # sections and vocabularies of packages.
+    let resolved = if $reachable { resolved-config $vale $setup } else { {} }
 
     let tbx = (approved-tbx)
     let chosen = (choose-collection $collection $top $tbx)
@@ -619,7 +625,7 @@ export def vale-sync [
     let manni = (tool manni PROMPTLESS_MANNI manni_unavailable)
     let work = (mktemp --directory --tmpdir "promptless-terms-vale-sync.XXXXXX")
     let result = try {
-        sync-plan $setup $resolved $styles $styles_path $terms $tbx $chosen $entries $top $work $allow_conflicts $manni
+        sync-plan $setup $resolved $styles $styles_path $terms $reachable $tbx $chosen $entries $top $work $allow_conflicts $manni
     } catch {|error|
         rm --recursive --force $work
         error make {msg: $error.msg}
@@ -698,7 +704,8 @@ def write-style [terms: string, remove: list<string>, result: record, setup: rec
 
 # The plan of a sync: render the term base into `work` with the manni binary `manni`, compare it
 # with the Terms directory `terms`, the config, and the team's rules, and return {plan, fresh,
-# marker, hashes}. vale-sync adds the generator and manni's version to `marker` when
+# marker, hashes}. When `reachable` is false, the StylesPath `styles` leads outside the
+# repository, so the plan reads nothing in it: no rules, vocabularies, or Terms files. vale-sync adds the generator and manni's version to `marker` when
 # it writes.
 def sync-plan [
     setup: record
@@ -706,6 +713,7 @@ def sync-plan [
     styles: string
     styles_path: oneof<string, nothing>
     terms: string
+    reachable: bool
     tbx: string
     collection: oneof<string, nothing>
     entries: table
@@ -714,7 +722,7 @@ def sync-plan [
     allow_conflicts: bool
     manni: string
 ]: nothing -> oneof<record, nothing> {
-    let foreign = ($terms | path exists) and $setup.marker == null
+    let foreign = $reachable and ($terms | path exists) and $setup.marker == null
     let fresh = (render $tbx $collection $work $manni)
     let fresh = if $fresh != null { $fresh } else {
         let empty = ($work | path join empty)
@@ -723,11 +731,11 @@ def sync-plan [
     }
     let rules = (valeconf rule-files $fresh)
     let fresh_digest = (valeconf digest $fresh)
-    let hashes = (valeconf hashes $terms)
+    let hashes = if $reachable { valeconf hashes $terms } else { {} }
     let generated = (valeconf verified $terms $setup.marker $hashes)
     let fresh_hashes = (valeconf hashes $fresh)
     let collisions = ($rules | where {|file|
-        $file not-in $generated and (($terms | path join $file | path type) != null)
+        $reachable and $file not-in $generated and (($terms | path join $file | path type) != null)
     })
     let edited = not $foreign and (($collisions | is-not-empty) or ($setup.marker != null and $setup.marker.rule_hashes? == null and (valeconf digest $terms) != $setup.marker.rules_sha256))
     let changes = if $setup.marker == null or $setup.marker.snapshot? != null {
@@ -747,7 +755,11 @@ def sync-plan [
         | append ($resolved.GBaseStyles? | default [])
         | append ($resolved.SBaseStyles? | default {} | values | flatten))
     let names = if $foreign { $names | append Terms } else { $names }
-    let overlaps = (valeconf overlaps $entries $styles $names (vocabularies-of $resolved) $top $generated)
+    let overlaps = if $reachable {
+        valeconf overlaps $entries $styles $names (vocabularies-of $resolved) $top $generated
+    } else {
+        {conflicts: [], proposable: [], not_compared: {rules: 0, files: []}}
+    }
     let deleted = if ($overlaps.proposable | is-empty) { [] } else {
         (call (credential) GET "/term-deletions").deleted
     }
@@ -755,9 +767,9 @@ def sync-plan [
 
     # A file can be untracked even when no ignore pattern matches it.
     let outputs = ($rules | append $valeconf.MARKER | each {|file| $shown_terms | path join $file })
-    let indexed = (git-in $top internal_error --literal-pathspecs ls-files -z -- ...$outputs | split row (char nul) | compact --empty)
-    let tracked = ($indexed | length) == ($outputs | length)
-    let ignored = (^git -C $top check-ignore -- ...$outputs | complete).exit_code == 0
+    let indexed = if $reachable { git-in $top internal_error --literal-pathspecs ls-files -z -- ...$outputs | split row (char nul) | compact --empty } else { [] }
+    let tracked = $reachable and ($indexed | length) == ($outputs | length)
+    let ignored = $reachable and (^git -C $top check-ignore -- ...$outputs | complete).exit_code == 0
     let others = (valeconf other-configs $top $setup.config $styles)
     mut warnings = []
     if ($configured.opted_out | is-not-empty) {
@@ -778,7 +790,7 @@ def sync-plan [
         $warnings = ($warnings | append {code: terms_style_name_taken, message: $"($shown_terms) belongs to your team. Comparison only. No files or config changes planned.", next: null})
     } else if $compare_only {
         $warnings = ($warnings | append {code: no_rules, message: (no-rules $collection), next: null})
-    } else if not $tracked and not $ignored {
+    } else if $reachable and not $tracked and not $ignored {
         $warnings = ($warnings | append {
             code: terms_style_untracked
             message: $"Git does not track all generated files in ($shown_terms). To share the style, review and commit the generated files and config."
@@ -790,7 +802,7 @@ def sync-plan [
             message: $"Git ignores one or more generated files in ($shown_terms). In CI, run `promptless-terms vale-sync --execute` before `vale`, with PROMPTLESS_CLI_API_SECRET set."
             next: null
         })
-    } else {
+    } else if $reachable {
         $warnings = ($warnings | append {
             code: terms_style_tracked
             message: $"Git tracks ($shown_terms), so the files show as changes, and committing them is your choice. Run `promptless-terms vale-sync --check` in CI to catch stale rules."

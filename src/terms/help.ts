@@ -489,6 +489,9 @@ warnings:
   warnings, and set blocked: they still read your config and compare it with the term base.
     config_outside_repo         your Vale config links to a file outside the repository,
                                 through itself, a chain of links, or a linked directory
+    styles_path_outside_repo    StylesPath, or its Terms directory, leads outside the
+                                repository. The preview reads nothing there, so it compares
+                                without that folder's rules and vocabularies
     shared_config_styles_path   paths in different directories read your Vale config, and its
                                 StylesPath leads them to different styles folders
 
@@ -504,7 +507,8 @@ exit codes:
         terms_style_name_taken     your Vale setup has its own style named Terms: rename it
         terms_conflicts            a rule of yours contradicts an entry: see --dry-run, or pass
                                    --allow-conflicts
-        styles_path_outside_repo   StylesPath is outside the repository: point it inside
+        styles_path_outside_repo   with --execute, StylesPath is outside the repository: point
+                                   it inside
         config_outside_repo        with --execute, your Vale config links to a file outside the
                                    repository: edit that config yourself, or pass --config with
                                    one inside
