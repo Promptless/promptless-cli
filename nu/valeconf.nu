@@ -47,6 +47,19 @@ export def inside [path: string, root: string]: nothing -> bool {
     $path == $root or ($path starts-with ($root | path join ""))
 }
 
+# Whether `path` is named inside `root`: its directory, or a directory its name passes through,
+# is `root` or inside it. A path through a link inside `root` to a directory outside it is named
+# inside, though `inside` says it is outside.
+export def named-inside [path: string, root: string]: nothing -> bool {
+    mut directory = ($path | path expand --no-symlink | path dirname)
+    while not (inside $directory $root) {
+        let parent = ($directory | path dirname)
+        if $parent == $directory { return false }
+        $directory = $parent
+    }
+    true
+}
+
 # `to` as a path relative to the directory `from`, with `..` where it leaves `from`.
 export def relative [from: string, to: string]: nothing -> string {
     let from_parts = (real $from | path split)

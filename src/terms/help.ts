@@ -481,7 +481,8 @@ warnings:
   A preview, --dry-run, --check, and \`promptless-terms propose --from-vale\` report a problem that
   stops --execute as a warning with the code --execute fails with, list it first in the plan's
   warnings, and set blocked: they still read your config and compare it with the term base.
-    config_outside_repo         your Vale config is a link to a file outside the repository
+    config_outside_repo         your Vale config links to a file outside the repository,
+                                through itself, a chain of links, or a linked directory
     shared_config_styles_path   paths in different directories read your Vale config, and its
                                 StylesPath leads them to different styles folders
 
@@ -498,7 +499,7 @@ exit codes:
         terms_conflicts            a rule of yours contradicts an entry: see --dry-run, or pass
                                    --allow-conflicts
         styles_path_outside_repo   StylesPath is outside the repository: point it inside
-        config_outside_repo        with --execute, your Vale config is a link to a file outside the
+        config_outside_repo        with --execute, your Vale config links to a file outside the
                                    repository: edit that config yourself, or pass --config with
                                    one inside
         shared_config_styles_path  with --execute, paths in different directories read your

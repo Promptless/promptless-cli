@@ -546,7 +546,7 @@ export def vale-sync [
     }
     let config_path = if $config != null {
         if not (valeconf is-file $config) { error make {msg: $"bad_arguments: There is no Vale config at ($config)."} }
-        if not (valeconf inside (valeconf located $config | path dirname) $top) { error make {msg: $"bad_arguments: ($config) is outside the repository. Pass a Vale config inside it."} }
+        if not (valeconf named-inside $config $top) { error make {msg: $"bad_arguments: ($config) is outside the repository. Pass a Vale config inside it."} }
         $config
     } else {
         valeconf find-config $env.PWD $top
@@ -555,9 +555,11 @@ export def vale-sync [
         error make {msg: "no_vale_config: There is no Vale config (.vale.ini) in this directory, its parents in the repository, or --config. `promptless-terms lint` checks terms without one. To keep checking terms with Vale, set up Vale (https://vale.sh/docs) and run vale-sync again."}
     }
     let setup = (valeconf setup $config_path $top)
+    # The config is named inside the repository, so one that is outside it is reached through a
+    # link: the config, a link it leads to, or a directory on its path.
     let refusals = if (valeconf inside $setup.config $top) { [] } else {
-        let where = if $setup.path == $setup.config { $"The Vale config ($setup.config) is" } else { $"The Vale config ($setup.shown) is a link to ($setup.config)," }
-        [{code: config_outside_repo, message: $"($where) outside the repository. vale-sync writes only inside the repository, so --execute refuses to write. Add Terms to that config yourself, or pass --config with a Vale config inside this repository.", next: null}]
+        let named = if $config != null { $config } else { $setup.shown }
+        [{code: config_outside_repo, message: $"The Vale config ($named) links to ($setup.config), outside the repository. vale-sync writes only inside the repository, so --execute refuses to write. Add Terms to that config yourself, or pass --config with a Vale config inside this repository.", next: null}]
     }
     refuse $refusals $execute
     if $setup.state == "foreign" and ($setup.terms == null or ($setup.terms | path type) != "dir") { error make {msg: (valeconf name-taken $setup $top)} }

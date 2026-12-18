@@ -3,7 +3,7 @@
 // serves a TBX term base. Vale and manni are real. See test-support.ts.
 
 import assert from 'node:assert/strict'
-import { chmodSync, existsSync, lstatSync, mkdtempSync, readFileSync, readdirSync, symlinkSync } from 'node:fs'
+import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, symlinkSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { after, before, describe, it } from 'node:test'
@@ -436,6 +436,25 @@ describe('promptless-terms vale-sync', () => {
     assert.equal(readFileSync(join(shared, '.vale.ini'), 'utf8'), CONFIG)
     assert.deepEqual(readdirSync(shared), ['.vale.ini'])
     assert.deepEqual(changed(repo), [])
+  })
+
+  it('refuses to write a config that reaches outside the repository through a chain of links or a linked directory', async () => {
+    const shared = mkdtempSync(join(tmpdir(), 'shared-vale-'))
+    write(shared, '.vale.ini', CONFIG)
+    const chained = repository(NO_CONFLICTS)
+    mkdirSync(join(chained, 'vale'))
+    symlinkSync(join(shared, '.vale.ini'), join(chained, 'vale/acme.ini'))
+    symlinkSync('vale/acme.ini', join(chained, '.vale.ini'))
+    const linked = repository(NO_CONFLICTS)
+    symlinkSync(shared, join(linked, 'linked'))
+    const results = await Promise.all([sync(['--execute'], chained), sync(['--execute', '--config', 'linked/.vale.ini'], linked)])
+
+    assert.deepEqual(
+      results.map((result) => [result.code, errorCode(result.stderr)]),
+      Array(2).fill([1, 'config_outside_repo']),
+    )
+    assert.equal(readFileSync(join(shared, '.vale.ini'), 'utf8'), CONFIG)
+    assert.deepEqual(readdirSync(shared), ['.vale.ini'])
   })
 
   it('edits the target of a config that links inside the repository, and resolves StylesPath from the link as Vale does', async () => {
