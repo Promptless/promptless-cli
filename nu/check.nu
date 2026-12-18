@@ -519,7 +519,7 @@ def vocabularies-of [resolved: record]: nothing -> list<string> {
 
 # The codes of the problems --execute refuses to write with. A preview, --dry-run, and --check
 # keep reading and comparing the config, report each as a warning, and mark the plan blocked.
-export const REFUSALS = [config_outside_repo]
+export const REFUSALS = [config_outside_repo shared_config_styles_path]
 
 # Raise the first of `refusals`, each a warning whose code is in REFUSALS, when `execute` is set.
 def refuse [refusals: list<record>, execute: bool]: nothing -> nothing {
@@ -577,6 +577,22 @@ export def vale-sync [
     if not (valeconf inside $terms $top) {
         error make {msg: $"styles_path_outside_repo: The Terms directory in ($setup.shown)'s StylesPath leads outside the repository, and vale-sync writes only inside it. Make (valeconf relative $top $styles)/Terms a directory in this repository."}
     }
+    # Vale resolves StylesPath from the directory of the path it reads the config from, so each
+    # path that reads this config must reach the styles folder vale-sync writes Terms into.
+    let declared = if $styles_path != null { $styles_path } else { ($setup.rows | where section == null and key == "StylesPath").0.value }
+    let folders = (valeconf readers $top $setup.config $setup.path | each {|reader|
+        {reader: $reader, styles: (valeconf real ($reader | path dirname | path join $declared))}
+    })
+    let refusals = if ($folders.styles | uniq | length) == 1 { $refusals } else {
+        let paths = ($folders | each {|folder| $"(valeconf relative-located $top $folder.reader) uses (valeconf relative $top $folder.styles)" } | str join ", ")
+        let named = if $styles_path == null { "its StylesPath" } else { $"the StylesPath vale-sync adds, ($styles_path)," }
+        $refusals | append {
+            code: shared_config_styles_path
+            message: $"Several paths in this repository read the Vale config file (valeconf relative $top $setup.config), and ($named) leads them to different styles folders: ($paths). vale-sync writes the Terms style into one folder, so `vale` would fail from the others, and --execute refuses to write. Give the config a StylesPath that leads to one folder from each of these paths, or pass --config with a Vale config that only one folder reads, such as a copy in place of a link."
+            next: null
+        }
+    }
+    refuse $refusals $execute
     let setup = ($setup | merge {marker: (valeconf marker-of $terms), terms: $terms})
     let foreign = ($terms | path exists) and $setup.marker == null
     if $foreign and not $preview {

@@ -452,6 +452,47 @@ describe('promptless-terms vale-sync', () => {
     assert.equal((await plan(repo)).current, true)
   })
 
+  it('refuses to write a config that paths in different directories read, when its StylesPath leads them to different folders', async () => {
+    const config = '[*.md]\nBasedOnStyles = Vale\n'
+    const repo = repository({ '.vale.ini': config, 'docs/a.md': '# A\n' })
+    symlinkSync('../.vale.ini', join(repo, 'docs/.vale.ini'))
+    git(repo, 'add', 'docs/.vale.ini')
+    git(repo, 'commit', '--quiet', '-m', 'Share the config with docs')
+    const refused = await Promise.all([sync(['--execute', '--config', 'docs/.vale.ini'], repo), sync(['--execute'], repo)])
+    const previews = await Promise.all([sync(['--dry-run', '--format', 'json', '--config', 'docs/.vale.ini'], repo), sync(['--check'], join(repo, 'docs'))])
+
+    assert.deepEqual(
+      refused.map((result) => [result.code, errorCode(result.stderr)]),
+      Array(2).fill([1, 'shared_config_styles_path']),
+    )
+    assert.deepEqual(
+      previews.map((result) => [result.code, warnings(result.stderr).map((warning) => warning.code)]),
+      [
+        [0, ['shared_config_styles_path']],
+        [3, ['shared_config_styles_path']],
+      ],
+    )
+    const preview = JSON.parse(previews[0].stdout) as Plan
+    assert.deepEqual([preview.blocked, preview.warnings[0].code], [true, 'shared_config_styles_path'])
+    assert.equal(readFileSync(join(repo, '.vale.ini'), 'utf8'), config)
+    assert.deepEqual([existsSync(join(repo, '.vale')), existsSync(join(repo, 'docs/.vale'))], [false, false])
+    assert.deepEqual(changed(repo), [])
+  })
+
+  it('writes a config that paths in different directories read, when its StylesPath leads each to the same folder', async () => {
+    const repo = repository({ '.vale.ini': CONFIG, ...NO_CONFLICTS, 'docs/a.md': '# A\n' })
+    symlinkSync('../.vale.ini', join(repo, 'docs/.vale.ini'))
+    symlinkSync('../styles', join(repo, 'docs/styles'))
+    git(repo, 'add', 'docs')
+    git(repo, 'commit', '--quiet', '-m', 'Share the config and styles with docs')
+    const written = await sync(['--execute', '--config', 'docs/.vale.ini'], repo)
+
+    assert.equal(written.code, 0, written.stderr)
+    assert.equal(readFileSync(join(repo, '.vale.ini'), 'utf8'), CONFIG.replace('BasedOnStyles = Vale, Acme\n', 'BasedOnStyles = Vale, Acme, Terms\n'))
+    assert.ok(existsSync(join(repo, 'styles/Terms/Casing.yml')))
+    assert.deepEqual([(await plan(repo)).current, (await plan(join(repo, 'docs'))).current], [true, true])
+  })
+
   it('keeps the comments, order, and repeated keys of your config, and edits it once', async () => {
     const config = [
       '# Acme Vale setup',

@@ -411,6 +411,9 @@ options:
                         _vale.ini, up to the top of the repository. A config that is a link
                         works when its target is inside the repository; vale-sync edits the
                         target and resolves StylesPath from the link's directory, as Vale does.
+                        Each path in the repository that Vale reads the target from, such as
+                        the target and each link to it, must reach the same styles folder
+                        through StylesPath.
   --styles-path <dir>   The StylesPath to add, relative to the config, when the config names
                         none. Defaults to .vale/styles.
   --collection <repo>   The doc collection the repository is, as in \`promptless-terms lint\`.
@@ -478,7 +481,9 @@ warnings:
   A preview, --dry-run, --check, and \`promptless-terms propose --from-vale\` report a problem that
   stops --execute as a warning with the code --execute fails with, list it first in the plan's
   warnings, and set blocked: they still read your config and compare it with the term base.
-    config_outside_repo     your Vale config is a link to a file outside the repository
+    config_outside_repo         your Vale config is a link to a file outside the repository
+    shared_config_styles_path   paths in different directories read your Vale config, and its
+                                StylesPath leads them to different styles folders
 
 examples:
   promptless-terms vale-sync                          # preview
@@ -496,6 +501,11 @@ exit codes:
         config_outside_repo        with --execute, your Vale config is a link to a file outside the
                                    repository: edit that config yourself, or pass --config with
                                    one inside
+        shared_config_styles_path  with --execute, paths in different directories read your
+                                   Vale config, such as a link to it, and its StylesPath, or the
+                                   one vale-sync adds, leads them to different styles folders:
+                                   give it a StylesPath that leads to one folder from each, or
+                                   pass --config with a config only one folder reads
         not_a_git_repo             vale-sync writes only inside a Git repository
       and the codes \`promptless-terms lint\` lists
   2   usage error

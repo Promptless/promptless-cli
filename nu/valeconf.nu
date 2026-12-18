@@ -81,6 +81,22 @@ export def find-config [start: string, top: string]: nothing -> oneof<string, no
     }
 }
 
+# The paths in the repository `top` that Vale reads the config file `config` from, as `located`
+# writes them: `given`, the path vale-sync was given; `config` itself, when it is inside the
+# repository and has one of CONFIG_NAMES; and each file with one of CONFIG_NAMES that resolves to
+# `config`, among the files Git tracks and the untracked files it doesn't ignore.
+export def readers [top: string, config: string, given: string]: nothing -> list<string> {
+    let config = (real $config)
+    let itself = if ($config | path basename) in $CONFIG_NAMES and (inside $config $top) { [$config] } else { [] }
+    let listed = (^git -C $top ls-files -z --cached --others --exclude-standard | complete)
+    let files = if $listed.exit_code == 0 { $listed.stdout | split row (char nul) | compact --empty } else { [] }
+    let links = ($files
+        | where {|file| ($file | path basename) in $CONFIG_NAMES }
+        | each {|file| located ($top | path join $file) }
+        | where {|path| (real $path) == $config })
+    [(located $given)] | append $itself | append $links | uniq
+}
+
 # The other Vale configs in the repository `top`, as paths from its top, outside `styles`, which
 # holds the configs of the packages Vale syncs.
 export def other-configs [top: string, config: string, styles: oneof<string, nothing>]: nothing -> list<string> {
