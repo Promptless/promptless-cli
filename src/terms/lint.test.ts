@@ -314,7 +314,52 @@ describe('promptless-terms lint with your Vale setup', () => {
     assert.deepEqual([result.code, errorCode(result.stderr)], [1, 'not_logged_in'])
   })
 
-  it("checks each changed file with its nearest Vale config, and a file under none with the term base alone", async () => {
+  it('checks every changed file with the Vale config found from the working directory, as vale run from there does', async () => {
+    const config = (level: string) => `StylesPath = styles\n\n[*.md]\nBasedOnStyles = Vale\nTerms.Deprecated = ${level}\n`
+    const repo = repository({
+      '.vale.ini': config('error'),
+      'styles/.gitkeep': '',
+      'docs/.vale.ini': config('suggestion'),
+      'docs/styles/.gitkeep': '',
+    })
+    const top = await api.run(['vale-sync', '--execute'], repo)
+    const docs = await api.run(['vale-sync', '--execute'], join(repo, 'docs'))
+    git(repo, 'add', '.')
+    git(repo, 'commit', '--quiet', '-m', 'Sync')
+    git(repo, 'switch', '--quiet', '-c', 'change')
+    for (const page of ['docs/guide.md', 'notes/todo.md']) write(repo, page, '# Page\n\nPlease login first.\n')
+    const fromTop = await run(['--base', 'main'], repo)
+    const fromDocs = await run(['--base', 'main'], join(repo, 'docs'))
+
+    assert.deepEqual([top.code, docs.code], [0, 0], top.stderr + docs.stderr)
+    assert.deepEqual([fromTop.code, fromDocs.code], [3, 0], fromTop.stderr + fromDocs.stderr)
+    // The working directory's config sets the level for every file, docs/guide.md included from the top.
+    assert.deepEqual(
+      [fromTop, fromDocs].map((result) => alerts(result.stdout).map((alert) => [alert.file, alert.severity])),
+      [
+        [
+          ['docs/guide.md', 'error'],
+          ['notes/todo.md', 'error'],
+        ],
+        [
+          ['docs/guide.md', 'suggestion'],
+          ['notes/todo.md', 'suggestion'],
+        ],
+      ],
+    )
+    assert.deepEqual(
+      [fromTop, fromDocs].map((result) => {
+        const { configs, next } = runSummary(result.stderr)
+        return { configs, next }
+      }),
+      [
+        { configs: [{ config: '.vale.ini', mode: 'vale_config', terms: 'synced', files: 2 }], next: 'vale .' },
+        { configs: [{ config: 'docs/.vale.ini', mode: 'vale_config', terms: 'synced', files: 2 }], next: 'vale .' },
+      ],
+    )
+  })
+
+  it("checks each changed file with its nearest Vale config when the working directory has none, and a file under none with the term base alone", async () => {
     const config = (level: string) => `StylesPath = styles\n\n[*.md]\nBasedOnStyles = Vale\nTerms.Deprecated = ${level}\n`
     const repo = repository({
       'docs/.vale.ini': config('error'),

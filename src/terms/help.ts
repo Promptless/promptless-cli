@@ -255,10 +255,15 @@ After the alerts, lint says what it checked, such as how many approved terms for
 collection, and what to do next.
 
 manni renders the approved entries into a Vale style named Terms, and Vale checks your files
-with it. lint checks each file with its nearest Vale config, the first .vale.ini, or another
-name Vale reads, in the file's directory or a parent up to the top of the repository, as \`vale\`
-run from that directory finds it. In a repository with several configs, such as
-docs/.vale.ini and site/.vale.ini, lint runs Vale once for each, on that config's files:
+with it. lint checks each file with the Vale config \`vale\` uses for it. Vale looks for its
+config only from the directory you run it in: the first .vale.ini, or another name Vale reads,
+there or in a parent up to the top of the repository. So when lint finds a config from the
+working directory, it checks every file with that config, as \`vale .\` run from there does, even
+a file under a folder with its own config. Run lint from where you, or CI, run \`vale\`. Only
+when there is no config from the working directory does lint check each file with its nearest
+config, the one \`vale\` finds when run from the file's directory, and in a repository with
+several, such as docs/.vale.ini and site/.vale.ini, it runs Vale once for each, on that
+config's files:
   - No Vale config: Vale applies the Terms style alone, in a temporary directory. lint writes
     nothing into your repository.
   - A Vale config with the Terms style \`promptless-terms vale-sync\` writes: lint runs Vale
@@ -328,7 +333,8 @@ output:
                          "alerts", "errors", "next", "configs"}
         The last line. configs has one {"config", "mode", "terms", "files"} for each Vale
         config lint checked files with, ordered by path, and one with config null for the
-        files under no config; files is how many files it checked. mode is vale_config (Vale
+        files under no config; files is how many files it checked. With a config from the
+        working directory, it has that one config alone. mode is vale_config (Vale
         ran with your config) or standalone (Vale applied the Terms style alone). config is
         your Vale config, or null. terms is synced, fresh_render (your Terms style differs
         from the term base), or standalone. The top-level mode, config, and terms are those of

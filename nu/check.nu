@@ -290,12 +290,17 @@ def lint-plan [setup: oneof<record, nothing>, top: string, own: oneof<string, no
     }
 }
 
-# The files grouped by their nearest Vale config, the one Vale finds from each file's directory
-# up to the top of the repository `top`: one row per config, with setup (null for the files
-# without one), plan, and files, ordered by the configs' paths, with the files without one last.
-# `cwd` is the directory the files are named from, and `own` the config found from the working
-# directory.
+# The files grouped by the Vale config each is checked with, the one `vale` uses for it. Vale
+# finds its config from the working directory alone, so when there is one there, `own`, every
+# file uses it. Otherwise each file uses its nearest config, the one Vale finds when run from the
+# file's directory, up to the top of the repository `top`. One row per config, with setup (null
+# for the files without one), plan, and files, ordered by the configs' paths, with the files
+# without one last. `cwd` is the directory the files are named from.
 def config-groups [files: list<string>, cwd: string, top: string, own: oneof<string, nothing>]: nothing -> table {
+    if $own != null and ($files | is-not-empty) {
+        let setup = (valeconf setup $own $top)
+        return [{setup: $setup, plan: (lint-plan $setup $top $own), files: $files}]
+    }
     let directories = ($files | each {|file| $cwd | path join $file | path dirname } | uniq
         | each {|directory| {directory: $directory, config: (valeconf find-config $directory $top | default "")} })
     let keyed = ($files | each {|file|
