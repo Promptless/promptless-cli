@@ -4,7 +4,8 @@ import { XWing } from '@hpke/hybridkem-x-wing'
 import { request as httpRequest } from 'node:http'
 import { describe, it } from 'node:test'
 
-import { CALLBACK_PATH, KEY_TYPE, buildAuthUrl, startLoopbackLogin } from './loopback'
+import { KEY_TYPE } from './keypair'
+import { CALLBACK_PATH, buildAuthUrl, startLoopbackLogin } from './loopback'
 import type { LoopbackLogin } from './loopback'
 
 const APP = 'https://app.example.test'
@@ -59,6 +60,11 @@ describe('buildAuthUrl', () => {
     assert.equal(url.origin + url.pathname, `${APP}/cli/auth`)
     assert.equal(url.searchParams.get('key_type'), KEY_TYPE)
     assert.equal(url.searchParams.has('intent'), false)
+  })
+
+  it('omits org_id by default and adds it when given', () => {
+    assert.equal(new URL(buildAuthUrl(base)).searchParams.has('org_id'), false)
+    assert.equal(new URL(buildAuthUrl({ ...base, orgId: 'org_1' })).searchParams.get('org_id'), 'org_1')
   })
 
   it('adds intent when given', () => {
@@ -182,5 +188,39 @@ describe('startLoopbackLogin', () => {
     const result = await login.result
     assert.equal(result.ok, false)
     assert.match(result.ok ? '' : result.error, /timed out/)
+  })
+
+  it('settles with the auth page error code on a cancel callback', async () => {
+    const login = await start()
+    const { redirectUri, state } = params(login)
+    const response = await post(
+      redirectUri,
+      JSON.stringify({ error: 'user_cancelled', error_description: 'User cancelled CLI authorization.', state }),
+      APP,
+    )
+    assert.equal(response.status, 204)
+    assert.deepEqual(await login.result, {
+      ok: false,
+      error: 'User cancelled CLI authorization.',
+      code: 'user_cancelled',
+    })
+  })
+
+  it('falls back to the error code when a cancel callback has no description', async () => {
+    const login = await start()
+    const { redirectUri, state } = params(login)
+    assert.equal((await post(redirectUri, JSON.stringify({ error: 'issue_failed', state }), APP)).status, 204)
+    assert.deepEqual(await login.result, { ok: false, error: 'issue_failed', code: 'issue_failed' })
+  })
+
+  it('rejects a cancel callback with the wrong state', async () => {
+    const login = await start()
+    const { redirectUri } = params(login)
+    const response = await post(redirectUri, JSON.stringify({ error: 'user_cancelled', state: 'wrong' }), APP)
+    assert.equal(response.status, 400)
+    assert.equal(JSON.parse(response.body).error, 'state_mismatch')
+    const result = await login.result
+    assert.equal(result.ok, false)
+    assert.equal(result.ok ? 'ok' : result.code, null)
   })
 })

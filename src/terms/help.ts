@@ -20,9 +20,11 @@ export const TERMS_HELP = `promptless-terms — read, propose, and revise terms 
 
 Your organization's term base lists the terms your docs use, the terms to avoid, and who decides
 each one. Promptless's agents apply its approved entries. promptless-terms reads it, proposes
-entries, revises proposed entries, checks your changes against the approved ones, and writes
-them into your Vale setup, for you, your scripts, and your coding agents. People review proposed entries and approve them on the
-Promptless dashboard. promptless-terms never approves, deletes, or changes an approved entry.
+entries, revises entries, checks your changes against the approved ones, and writes them into
+your Vale setup, for you, your scripts, and your coding agents. People review proposed entries
+and approve them on the Promptless dashboard. promptless-terms never approves or deletes an
+entry. It revises an approved entry only with an organization admin's own API key, such as
+the one \`promptless login\` saves when an admin signs in.
 
 promptless-terms gets its credential from \`promptless auth token\`, so sign in once with
 \`promptless login\`, or set PROMPTLESS_CLI_API_SECRET in CI. It runs on nushell: it uses \`nu\` on
@@ -37,7 +39,7 @@ subcommands:
   get           Show one entry
   history       Show who changed an entry, when, and how
   propose       Propose entries from JSON, CSV, or TSV on stdin
-  revise        Change one proposed entry from a JSON object on stdin
+  revise        Change one entry from a JSON object on stdin
   undo          Reverse a proposal write or a revision
   lint          Check your branch's changes against the approved entries
   vale-sync     Preview Vale changes or apply them with --execute
@@ -136,8 +138,10 @@ term_id, else by label, ignoring case. A proposal that matches no entry adds a p
 One that matches a proposed entry changes its label and texts, and adds the labels, broader and
 related terms, and sources the entry lacks. It removes nothing: to remove one of those, or to
 clear a text, use \`promptless-terms revise\`. One that matches an approved entry is skipped,
-with that entry's term_id, because a person approves and changes approved entries on the
-Promptless dashboard. A skipped proposal writes nothing, and the others still write.
+with that entry's term_id, whoever you are signed in as: a proposal only adds to entries people
+still review, and an organization admin changes an approved entry with \`promptless-terms
+revise\` or on the Promptless dashboard. A skipped proposal writes nothing, and the others
+still write.
 
 usage:
   promptless-terms propose [options] < proposals
@@ -177,13 +181,17 @@ ${OUTPUT}
 ${FAILURES}
 `
 
-export const REVISE_HELP = `promptless-terms revise — change one proposed entry of your term base
+export const REVISE_HELP = `promptless-terms revise — change one entry of your term base
 
-Reads a JSON object on stdin and sets the fields it names on one entry that is still proposed.
-A field you leave out is unchanged. Use it to remove a label, a broader or related term, or a
-source, or to clear a text, which \`promptless-terms propose\` cannot do. An approved entry
-fails with term_approved, because a person changes approved entries on the Promptless
-dashboard.
+Reads a JSON object on stdin and sets the fields it names on one entry. A field you leave out is
+unchanged. Use it to remove a label, a broader or related term, or a source, or to clear a text,
+which \`promptless-terms propose\` cannot do. Any credential revises a proposed entry. Only an
+organization admin can revise an approved entry, with their own API key: the one
+\`promptless login\` saves when they sign in, or a key restricted to them in
+PROMPTLESS_CLI_API_SECRET. The entry stays approved, and Promptless checks your docs against
+it again, as it does after an edit on the dashboard. Any other credential, such as an
+organization-level key, fails with term_approved for an approved entry. A revision never
+approves an entry or withdraws its approval.
 
 usage:
   promptless-terms revise <term-id> [options] < fields
@@ -219,8 +227,9 @@ ${FAILURES}
 export const UNDO_HELP = `promptless-terms undo — reverse a proposal write or a revision
 
 Deletes the entries the write added and gives the entries it changed back their earlier fields.
-Only entries that are still proposed and that no later write changed are reversed. Each other
-entry is kept, with the reason: changed_since, approved, or deleted. When another entry now
+Only entries that no later write changed are reversed, and an approved entry only when the
+credential is an organization admin's own API key, as for \`promptless-terms revise\`. Each
+other entry is kept, with the reason: changed_since, approved, or deleted. When another entry now
 holds a label a changed entry would take back, the undo changes nothing and fails with
 label_in_use. Only the credential that made a write can undo it.
 
@@ -545,7 +554,7 @@ export const TERMS_SUBCOMMANDS = [
   { name: 'get', summary: 'Show one entry', help: GET_HELP },
   { name: 'history', summary: 'Show who changed an entry, when, and how', help: HISTORY_HELP },
   { name: 'propose', summary: 'Propose entries from JSON, CSV, or TSV on stdin', help: PROPOSE_HELP },
-  { name: 'revise', summary: 'Change one proposed entry from a JSON object on stdin', help: REVISE_HELP },
+  { name: 'revise', summary: 'Change one entry from a JSON object on stdin', help: REVISE_HELP },
   { name: 'undo', summary: 'Reverse a proposal write or a revision', help: UNDO_HELP },
   { name: 'lint', summary: "Check your branch's changes against the approved entries", help: LINT_HELP },
   {

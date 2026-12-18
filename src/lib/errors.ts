@@ -27,10 +27,19 @@ export const ERROR_CODES = [
   'login_failed',
   'network_error',
   'api_error',
+  'setup_unavailable',
   'github_not_connected',
   'cancelled',
   'config_invalid',
   'internal_error',
+  'admin_required',
+  'repos_not_installed',
+  'doc_collection_required',
+  'verification_code_invalid',
+  'browser_sign_in_required',
+  'organization_exists_for_domain',
+  'signups_paused',
+  'signups_unavailable',
   'nu_unavailable',
   'promptless_cli_missing',
   'not_a_git_repo',
@@ -45,6 +54,7 @@ export const ERROR_CODES = [
   'styles_path_outside_repo',
   'config_outside_repo',
   'shared_config_styles_path',
+  'api_key_in_environment',
 ] as const
 
 export type ErrorCode = (typeof ERROR_CODES)[number]
