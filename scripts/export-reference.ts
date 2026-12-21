@@ -18,6 +18,7 @@ delete process.env.PROMPTLESS_APP_BASE_URL
 delete process.env.PROMPTLESS_API_BASE_URL
 const { COMMANDS } = await import('../src/commands/registry')
 const terms = await import('../src/terms/help')
+const whoIsWho = await import('../src/who-is-who/cli')
 
 const { values } = parseArgs({ options: { output: { type: 'string', short: 'o' } } })
 
@@ -37,6 +38,12 @@ const reference = {
       summary: terms.TERMS_SUMMARY,
       help: terms.TERMS_HELP,
       subcommands: terms.TERMS_SUBCOMMANDS.map(({ name, summary, help }) => ({ name, summary, help })),
+    },
+    {
+      name: 'who-is-who',
+      summary: whoIsWho.WHO_IS_WHO_SUMMARY,
+      help: whoIsWho.WHO_IS_WHO_HELP,
+      subcommands: whoIsWho.WHO_IS_WHO_SUBCOMMANDS.map(({ name, summary, help }) => ({ name, summary, help })),
     },
   ],
 }

@@ -1,7 +1,7 @@
 import { defineConfig } from 'tsup'
 
 export default defineConfig({
-  entry: { cli: 'src/cli.ts', 'promptless-terms': 'src/terms/main.ts', 'resolve-tool': 'src/terms/resolve-tool.ts' },
+  entry: { cli: 'src/cli.ts', 'promptless-terms': 'src/terms/main.ts', 'who-is-who': 'src/who-is-who/main.ts', 'resolve-tool': 'src/terms/resolve-tool.ts' },
   format: ['esm'],
   target: 'node22',
   outDir: 'dist',
@@ -21,5 +21,5 @@ export default defineConfig({
   banner: {
     js: "import { createRequire as __promptless_createRequire } from 'module'; const require = __promptless_createRequire(import.meta.url);",
   },
-  // The shebangs in src/cli.ts and src/terms/main.ts are preserved into dist/ by tsup.
+  // The shebangs in src/cli.ts, src/terms/main.ts, and src/who-is-who/main.ts are preserved into dist/ by tsup.
 })
