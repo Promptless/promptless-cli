@@ -7,7 +7,7 @@
 
 import { spawnSync } from 'node:child_process'
 
-import { failure, parseArgs, shape } from './cli'
+import { parseAnswer, parseArgs, shape } from './cli'
 import type { ApiRequest } from './cli'
 
 const ERROR_PREFIX = 'promptless-error:'
@@ -57,18 +57,9 @@ async function call(auth: Credential, request: ApiRequest): Promise<unknown> {
   } catch (err) {
     fail('network_error', `Promptless could not be reached at ${auth.api_base_url}: ${err instanceof Error ? err.message : String(err)}`)
   }
-  const text = await response.text()
-  let body: unknown
-  try {
-    body = JSON.parse(text)
-  } catch {
-    body = null
-  }
-  if (!response.ok) {
-    const { code, message } = failure(response.status, body)
-    fail(code, message)
-  }
-  return body
+  const answer = parseAnswer(response.status, await response.text())
+  if ('code' in answer) fail(answer.code, answer.message)
+  return answer.body
 }
 
 async function main(): Promise<void> {
