@@ -94,9 +94,11 @@ describe('parseArgs', () => {
 
 describe('shape', () => {
   it('names people by handle in find and prints every other answer as it came', () => {
-    const match = { person_id: 'uuid', person: 'person-tom', display_name: 'Tom', accounts: [], merged_records: [] }
+    const account = { system: 'slack', id: 'U0TOM00001', shown_as: 'Tom', link_status: 'verified', active: true }
+    const person = { person: 'person-tom', display_name: 'Tom', dashboard_role: 'admin', merged_records: [] }
+    const match = { person_id: 'uuid', ...person, accounts: [{ ...account, confirmed: true }] }
     assert.deepEqual(shape('find', { matches: [match], hint: 'x' }), {
-      matches: [{ person: 'person-tom', display_name: 'Tom', accounts: [], merged_records: [] }],
+      matches: [{ ...person, accounts: [account] }],
       hint: 'x',
     })
     assert.deepEqual(shape('get', match), match)

@@ -68,6 +68,20 @@ function help(usage: string, about: string, options: string): string {
   return `who-is-who ${usage.split(' ')[0]} — ${about}\n\nusage:\n  who-is-who ${usage}\n\noptions:\n${options}\n  -h, --help            Show this help\n\n${FAILURES}\n`
 }
 
+/** What `find` and `get` answer with beyond the accounts themselves. */
+const LOOKED_UP_FIELDS = `
+
+\`dashboard_role\` is the person's current role in the organization's Promptless dashboard
+(\`admin\`, \`editor\`, \`member\`, or \`collaborator\`; the highest when they have several accounts),
+read live from their verified dashboard accounts. It is null when they have no verified dashboard
+account that is a member, or when an agent or an organization API key merged records into them,
+since such a merge may join someone else's account. It is \`unknown\` when the roles couldn't be
+read: try again in a few minutes. It never comes from a name or title. Each account's
+\`link_status\` is \`verified\` when a person, a sign-in, or an exact match such as the same email
+made the link, and \`inferred\` when software or an agent guessed it. \`active\` is false for a
+dashboard account whose user left the organization, and for a Slack account that is deactivated,
+a bot, or missing from the workspace's member list, such as a Slack Connect guest's.`
+
 export const WHO_IS_WHO_SUBCOMMANDS: Subcommand[] = [
   {
     name: 'find',
@@ -78,7 +92,7 @@ export const WHO_IS_WHO_SUBCOMMANDS: Subcommand[] = [
 
 Answers with every person who holds the account, each with their \`person\` handle and every other
 account the people directory links to them. A login or a name can match several people. Changes
-nothing.`,
+nothing.${LOOKED_UP_FIELDS}`,
       `  --system <system>     The system the account is in: ${SYSTEMS.join(', ')}
   --id <account>        The account: a Slack member id such as U0123ABCD, a Jira account id, a
                         GitHub or GitLab login, an email address, a dashboard user id, a Linear
@@ -98,7 +112,7 @@ nothing.`,
       `show the person a handle names
 
 Shows every account the people directory links to the person, and the records merged into them.
-Changes nothing.`,
+Changes nothing.${LOOKED_UP_FIELDS}`,
       '  --person <handle>     The person\'s handle, `person-` and six words',
     ),
     flags: [{ name: 'person', required: true }],
@@ -340,14 +354,22 @@ export function parseArgs(argv: string[]): Parsed {
 }
 
 /**
- * What a subcommand prints for the API's answer. `find` leaves out each match's `person_id`: every
- * who-is-who command names a person by handle, and the UUID is for `promptless people find`.
+ * What a subcommand prints for the API's answer. `find` leaves out each match's `person_id` and each
+ * account's `confirmed`: every who-is-who command names a person by handle and a link by its
+ * `link_status`, and those two fields are for `promptless people find`.
  */
 export function shape(subcommand: string, body: unknown): unknown {
   if (subcommand !== 'find' || typeof body !== 'object' || body === null) return body
   const answer = body as { matches?: Record<string, unknown>[] }
   if (!Array.isArray(answer.matches)) return body
-  return { ...answer, matches: answer.matches.map(({ person_id: _personId, ...person }) => person) }
+  return {
+    ...answer,
+    matches: answer.matches.map(({ person_id: _personId, ...person }) =>
+      Array.isArray(person.accounts)
+        ? { ...person, accounts: person.accounts.map(({ confirmed: _confirmed, ...account }) => account) }
+        : person,
+    ),
+  }
 }
 
 /** The error a response answers with: its code and message. */
