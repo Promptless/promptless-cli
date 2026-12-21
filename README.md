@@ -230,6 +230,38 @@ promptless-terms lint --base main | where severity == error
 promptless-terms vale-sync --dry-run | get conflicts
 ```
 
+### Correct the people directory with who-is-who
+
+`who-is-who` looks people up in your Promptless people directory and corrects it. It is the program Promptless's own agents run in their sessions, so your coding agents work with the directory the same way. It gets its credential from `promptless auth token`, so sign in once with `promptless login`.
+
+```sh
+who-is-who find --system github --id @trivera     # the person behind an account, by handle
+who-is-who duplicates                              # people who may be one human, strongest lead first
+who-is-who merge --person <handle> --into <handle> \
+  --evidence-url <url> --reason "Same email in the Jira and Slack profiles."
+who-is-who log --this-session                      # the changes you made or undid
+who-is-who undo --change <handle>
+```
+
+| Subcommand | What it does |
+| --- | --- |
+| `find`, `get` | Show a person and every account the directory links to them |
+| `duplicates` | List people who may be one human. A lead is something to research, not a finding |
+| `link`, `unlink` | Give an account to a person, or take it from one |
+| `merge`, `split`, `not-same` | Join two records of one human, separate a merged record, or mark two people as different |
+| `log` | List logged changes, newest first |
+| `undo`, `redo` | Reverse a logged change |
+
+A change applies at once. Nobody approves it first. Each change takes `--evidence-url`, the page that settles it, and `--reason`, and is logged with both. What your key can do depends on the key:
+
+| Key | What it can do |
+| --- | --- |
+| Organization-level key | Change the directory within an agent's limits. It cannot merge two people someone marked as different, and it leaves a person's change in the dashboard to that person or an admin |
+| An organization admin's own key, such as the one `promptless login` saves for an admin | What that admin can do on the dashboard's People page |
+| Any other person's key | Read the directory. A change answers `forbidden` |
+
+Output is JSON on stdout. A failure is one `promptless-error:` JSON line on stderr and exit code `1`, and a usage error is exit code `2`. Run `who-is-who <subcommand> --help` for the options of each subcommand.
+
 ## Releasing
 
 To release, merge a pull request that raises `version` in `package.json`. On every push to `main`, `.github/workflows/release.yml` checks whether that version is on npm. If it is not, the workflow runs the checks, publishes to npm with provenance, tags the commit `v<version>`, and creates a GitHub release. Pushes that leave the version unchanged publish nothing.
