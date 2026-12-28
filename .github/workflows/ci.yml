@@ -28,5 +28,6 @@ jobs:
           node dist/cli.js --help
           node dist/promptless-terms.js --help
           node dist/who-is-who.js --help
+          node dist/promptless-comms.js releases --help
       # promptless.ai's CLI reference is generated from this export.
       - run: npm run export:reference
