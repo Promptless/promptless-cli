@@ -262,6 +262,14 @@ A change applies at once. Nobody approves it first. Each change takes `--evidenc
 
 Output is JSON on stdout. A failure is one `promptless-error:` JSON line on stderr and exit code `1`, and a usage error is exit code `2`. Run `who-is-who <subcommand> --help` for the options of each subcommand.
 
+## Release writer sessions
+
+`promptless-comms` runs inside a managed release writer session. It uses the local session credential and has no customer delivery or approval command.
+
+- `promptless-comms releases list` shows deployment coverage. Pass both `--window-start` and `--window-end` to read the changes in an interval.
+- `promptless-comms releases append --schema` prints the server's batch schema. Append one deployment and its changes with `--input-json @batch.json` or `--input-json -` for stdin.
+- `promptless-comms list`, `get`, `suggest`, and `update` read and prepare customer drafts for internal review. Use `--help` on each command for its flags. Omitting `--images` on update keeps existing images. Passing `--images '[]'` removes them.
+
 ## Releasing
 
 1. Merge a pull request that bumps the version in `package.json` and `package-lock.json`. The [release workflow](.github/workflows/release.yml) checks the version against npm, runs the tests and build, and runs `npm stage publish` with provenance. It creates a draft GitHub release targeting the same commit. Pushes that keep the version unchanged leave the staged package alone.
