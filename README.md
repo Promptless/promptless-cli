@@ -264,9 +264,11 @@ Output is JSON on stdout. A failure is one `promptless-error:` JSON line on stde
 
 ## Releasing
 
-To release, merge a pull request that raises `version` in `package.json`. On every push to `main`, `.github/workflows/release.yml` checks whether that version is on npm. If it is not, the workflow runs the checks, publishes to npm with provenance, tags the commit `v<version>`, and creates a GitHub release. Pushes that leave the version unchanged publish nothing.
+1. Merge a pull request that bumps the version in `package.json` and `package-lock.json`. The [release workflow](.github/workflows/release.yml) checks the version against npm, runs the tests and build, and runs `npm stage publish` with provenance. It creates a draft GitHub release targeting the same commit. Pushes that keep the version unchanged leave the staged package alone.
+2. As an npm maintainer, review the [staged package](https://docs.npmjs.com/staged-publishing/) on npmjs.com and approve it with 2FA. With Node 22.14+ and npm 11.15+ you can also use `npm stage list @promptless/cli`, `npm stage view <stage-id>`, and `npm stage approve <stage-id>`.
+3. Verify that `npm view @promptless/cli@<version> version bin` shows the approved version and its executables. Publish the matching draft in [GitHub Releases](https://github.com/Promptless/promptless-cli/releases) to create the tag. If you reject the package, discard the draft.
 
-The first publish of `@promptless/cli` is manual: an owner of the `promptless` npm organization runs `npm publish --access public` from a clean checkout of `main` and tags that commit `v<version>`. After the package exists, configure this repository and `release.yml` as its trusted publisher on npmjs.com, so later releases publish from the workflow through OIDC with no npm token.
+The npm trusted publisher is GitHub Actions for `Promptless/promptless-cli`, workflow `release.yml`, with no environment. Leave both direct publishing and dist-tag management unchecked. The workflow authenticates through OIDC.
 
 ## License
 
