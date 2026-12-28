@@ -387,3 +387,27 @@ export function failure(status: number, body: unknown): { code: string; message:
   const message = typeof record.message === 'string' ? record.message : `Promptless answered ${status}.`
   return { code, message }
 }
+
+/**
+ * What a response means: its JSON body when Promptless answered 2xx with JSON, and otherwise the error
+ * to report. A 2xx answer that is not JSON is an error, so that a proxy's HTML page never reads as a
+ * change that was made.
+ */
+export function parseAnswer(status: number, text: string): { body: unknown } | { code: string; message: string } {
+  let body: unknown
+  let isJson = true
+  try {
+    body = JSON.parse(text)
+  } catch {
+    body = null
+    isJson = false
+  }
+  if (status < 200 || status >= 300) return failure(status, body)
+  if (!isJson) {
+    return {
+      code: 'api_error',
+      message: `Promptless answered ${status} with a body that is not JSON, so the result is unknown. Check \`who-is-who log\` before you run a change again.`,
+    }
+  }
+  return { body }
+}

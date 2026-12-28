@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 
-import { WHO_IS_WHO_HELP, WHO_IS_WHO_SUBCOMMANDS, failure, parseArgs, shape } from './cli'
+import { WHO_IS_WHO_HELP, WHO_IS_WHO_SUBCOMMANDS, failure, parseAnswer, parseArgs, shape } from './cli'
 
 const CITED = ['--evidence-url', 'https://acme.test/proof', '--reason', 'Same email in both profiles.']
 const cited = { evidence_url: 'https://acme.test/proof', reason: 'Same email in both profiles.' }
@@ -117,5 +117,20 @@ describe('failure', () => {
       message: 'Not a Jira account id.',
     })
     assert.deepEqual(failure(502, null), { code: 'api_error', message: 'Promptless answered 502.' })
+  })
+})
+
+describe('parseAnswer', () => {
+  it('gives the body of a JSON answer and the error of a refusal', () => {
+    assert.deepEqual(parseAnswer(200, '{"outcome":"merged"}'), { body: { outcome: 'merged' } })
+    assert.deepEqual(parseAnswer(409, '{"error":"conflict","message":"Those are already one person."}'), {
+      code: 'conflict',
+      message: 'Those are already one person.',
+    })
+  })
+
+  it('reports a 2xx answer that is not JSON as an error, never as a change that was made', () => {
+    const answer = parseAnswer(200, '<html>Sign in</html>')
+    assert.ok('code' in answer && answer.code === 'api_error' && answer.message.includes('not JSON'))
   })
 })
