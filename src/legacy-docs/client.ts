@@ -21,7 +21,7 @@ const booleans = new Set(['create_pr', 'customer_requested', 'hold_auto_merge', 
 const arrays = new Set(['labels', 'assignees', 'trigger_handles', 'cross_link', 'add_citations',
   'remove_citations', 'fulfill_trigger_handles', 'mention_user_ids', 'buttons'])
 const structured = new Set(['new_thread_anchor', 'suggestions', 'superseded_by'])
-const files = new Set(['body', 'description', 'reason', 'claim', 'lead', 'message', 'no_reply_reason'])
+const files = new Set(['body', 'description', 'reason', 'claim', 'lead', 'message', 'resolution', 'no_reply_reason'])
 
 function read(path: string) {
   return readFileSync(path === '-' ? 0 : path, 'utf8')

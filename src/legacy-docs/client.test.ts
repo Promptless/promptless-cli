@@ -87,6 +87,8 @@ test('help is local and each invocation sends one authorized request', async t =
   await run(['history'], 0, '', base, 'triggers')
   await run(['set-status', '--trigger-handle', 't', '--status', 'completed', '--no-reply-reason-file', '-'],
     0, 'Handled elsewhere', base, 'triggers')
+  await run(['set-status', '--trigger-handle', 't', '--status', 'completed', '--resolution-file', '-'],
+    0, 'Updated the docs', base, 'triggers')
   await run(['fulfill-reply', '--trigger-handle', 't', '--fulfillment-reference', 'ref'], 0, '', base, 'triggers')
   await run(['slack', 'send', '--channel', 'C', '--message-file', '-', '--buttons', 'VIEW_PR', '--buttons', 'PUBLISH',
     '--no-reply-broadcast', '--include-suggestion-card'], 0, 'hello', base, 'notifications')
@@ -97,6 +99,7 @@ test('help is local and each invocation sends one authorized request', async t =
   assert.deepEqual(posts, [
     ['/v1/doc-triggers/history', {}],
     ['/v1/doc-triggers/set-status', { trigger_handle: 't', status: 'completed', no_reply_reason: 'Handled elsewhere' }],
+    ['/v1/doc-triggers/set-status', { trigger_handle: 't', status: 'completed', resolution: 'Updated the docs' }],
     ['/v1/doc-triggers/fulfill-reply', { trigger_handle: 't', fulfillment_reference: 'ref' }],
     ['/v1/doc-notifications/slack/send', {
       channel: 'C', message: 'hello', buttons: ['VIEW_PR', 'PUBLISH'], reply_broadcast: false, include_suggestion_card: true,
