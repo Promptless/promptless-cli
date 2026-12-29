@@ -1,7 +1,17 @@
 import { defineConfig } from 'tsup'
 
 export default defineConfig({
-  entry: { 'promptless-comms': 'src/comms/main.ts', cli: 'src/cli.ts', 'promptless-terms': 'src/terms/main.ts', 'who-is-who': 'src/who-is-who/main.ts', 'resolve-tool': 'src/terms/resolve-tool.ts' },
+  entry: {
+    'legacy-doc-suggestions': 'src/legacy-docs/suggestions.ts',
+    'legacy-doc-citations': 'src/legacy-docs/citations.ts',
+    'legacy-doc-triggers': 'src/legacy-docs/triggers.ts',
+    'legacy-doc-notifications': 'src/legacy-docs/notifications.ts',
+    'promptless-comms': 'src/comms/main.ts',
+    cli: 'src/cli.ts',
+    'promptless-terms': 'src/terms/main.ts',
+    'who-is-who': 'src/who-is-who/main.ts',
+    'resolve-tool': 'src/terms/resolve-tool.ts',
+  },
   format: ['esm'],
   target: 'node22',
   outDir: 'dist',
