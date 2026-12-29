@@ -14,8 +14,8 @@ test('help is local and each invocation sends one authorized request', async t =
   const posts: unknown[] = []
   const schema = { properties: { suggestion_id: {} } }
   let reads = 0
-  let redirect = false
-  let deny = false
+  let status = 200
+  let timeout = '1800'
   const server = createServer(async (req, res) => {
     assert.equal(req.headers.authorization, 'Bearer local')
     if (req.method === 'GET') {
@@ -26,8 +26,9 @@ test('help is local and each invocation sends one authorized request', async t =
     let input = ''
     for await (const chunk of req) input += chunk
     posts.push([req.url, JSON.parse(input)])
-    if (deny) return res.writeHead(403).end()
-    if (redirect) return res.writeHead(307, { Location: '/unexpected' }).end()
+    if (status === 0) return // Leave the request pending until the session deadline.
+    if (status === 307) return res.writeHead(307, { Location: '/unexpected' }).end()
+    if (status !== 200) return res.writeHead(status).end(JSON.stringify({ detail: 'Requires Dispatch' }))
     res.end(JSON.stringify({ output: 'saved', is_error: false, exit_code: 0, notices: ['doc-suggestions: notice'] }))
   })
   server.listen(0, '127.0.0.1')
@@ -39,7 +40,10 @@ test('help is local and each invocation sends one authorized request', async t =
 
   async function run(args: string[], expected = 0, input = '', url = base, client = 'suggestions') {
     const child = spawn(process.execPath, ['--import', 'tsx', `src/legacy-docs/${client}.ts`, ...args], {
-      env: { ...process.env, PROMPTLESS_AGENT_CONTROL_URL: url, PROMPTLESS_AGENT_CONTROL_TOKEN: 'local' },
+      env: {
+        ...process.env, PROMPTLESS_AGENT_CONTROL_URL: url, PROMPTLESS_AGENT_CONTROL_TOKEN: 'local',
+        PROMPTLESS_AGENT_CONTROL_TIMEOUT_SECONDS: timeout,
+      },
     })
     let stdout = ''
     let stderr = ''
@@ -52,12 +56,19 @@ test('help is local and each invocation sends one authorized request', async t =
   }
 
   assert.match((await run(['--help'], 0, '', '')).stdout, /create/)
-  assert.match((await run(['update', '--help'])).stdout, /--repo/)
+  const help = (await run(['update', '--help'])).stdout
+  assert.match(help, /--repo/)
+  assert.match(help, /--schema/)
+  assert.equal((await run(['citations', 'add', '--help'])).stdout.split('\n').slice(1).join('\n'),
+    (await run(['add', '--help'], 0, '', base, 'citations')).stdout.split('\n').slice(1).join('\n'))
   assert.deepEqual(JSON.parse((await run(['get', '--schema'])).stdout), schema)
   await run(['create'], 2)
   await run(['unknown'], 2)
   await run(['get', '--id', 'one', '--suggestion-id', 'two'], 2)
   await run(['comments', 'post', '--bogus'], 2)
+  await run(['list', '--bogus'], 2)
+  await run(['list', '--repo'], 2)
+  await run(['list', '--repo', '--status', 'all'], 2)
   await run(['get', '--id', 's'], 2, '', 'https://example.com')
   await run(['threads', 'list', '--repo', 'acme/docs'], 2)
   await run(['threads', 'list', '--repo', 'acme/docs', '--branch', 'a', '--suggestion-id', 's'], 2)
@@ -77,6 +88,11 @@ test('help is local and each invocation sends one authorized request', async t =
     ['/v1/doc-suggestions/threads/list', { suggestion_id: 's' }],
   ])
   posts.length = 0
+  const reply = ['comments', 'post', '--suggestion-id', 's', '--thread-id', 't', '--body']
+  for (const body of ['- first item\n- second item', '--- a/x', '-1']) {
+    await run([...reply, body])
+    assert.deepEqual(posts.shift(), ['/v1/doc-suggestions/comments/post', { suggestion_id: 's', thread_id: 't', body }])
+  }
   const cite = ['add', '--repo', 'a/b', '--branch', 'a', '--claim-file', '-', '--file', 'README.md', '--source', 'https://example.com']
   await run(['citations', ...cite], 0, 'claim')
   await run(cite, 0, 'claim', base, 'citations')
@@ -110,11 +126,19 @@ test('help is local and each invocation sends one authorized request', async t =
     ['/v1/doc-notifications/email/send', { email: 'a@example.com', subject: 'Review', body: 'hello' }],
   ])
   posts.length = 0
-  deny = true
-  assert.match((await run(['history'], 2, '', base, 'triggers')).stderr, /unavailable/)
-  deny = false
-  redirect = true
-  assert.match((await run(['update', '--repo', 'a/b', '--branch', 'a'], 2)).stderr, /may have completed/)
-  assert.equal(posts.length, 2)
+  for (status of [403, 422]) {
+    const refusal = (await run(['history'], 2, '', base, 'triggers')).stderr
+    assert.match(refusal, /Requires Dispatch/)
+    assert.doesNotMatch(refusal, /may have completed/)
+  }
+  for (status of [307, 500]) {
+    assert.match((await run(['update', '--repo', 'a/b', '--branch', 'a'], 2)).stderr, /may have completed/)
+  }
+  assert.equal(posts.length, 4)
+  status = 0
+  timeout = '0.2'
+  const timedOut = await run(['list'], 2)
+  assert.match(timedOut.stderr, /abort/i)
+  assert.match(timedOut.stderr, /may have completed/)
   assert.equal(reads, 1)
 })

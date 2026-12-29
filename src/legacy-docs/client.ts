@@ -1,6 +1,9 @@
 import { existsSync, readFileSync } from 'node:fs'
+import { request as httpRequest, type IncomingMessage } from 'node:http'
 import { resolve } from 'node:path'
+import { text } from 'node:stream/consumers'
 import { parseArgs, type ParseArgsConfig } from 'node:util'
+import { helpFor } from './help'
 
 type Command = {
   required?: string[]
@@ -16,6 +19,8 @@ type Client = {
   commands: Commands
 }
 
+// Flags are a static contract so help and validation work offline. The session's
+// --schema describes server-side constraints and fields available via --input-json.
 const booleans = new Set(['create_pr', 'customer_requested', 'hold_auto_merge', 'draft', 'resolved',
   'reply_broadcast', 'start_new_thread', 'include_suggestion_card'])
 const arrays = new Set(['labels', 'assignees', 'trigger_handles', 'cross_link', 'add_citations',
@@ -33,7 +38,13 @@ function inputs(client: Client, path: string, args: string[]) {
     'input-json': { type: 'string' }, text: { type: 'boolean' },
   }
   const fields = new Map<string, string>()
-  const help = [`${client.name} ${path.replaceAll('/', ' ')} [options]`, '--input-json @FILE|-   Read a JSON object using --schema field names', '--text   Render as text', '--schema   Show the input schema']
+  const help = [
+    `${client.name} ${path.replaceAll('/', ' ')} [options]`,
+    helpFor(client.name, path),
+    '--input-json @FILE|-   Read a JSON object using --schema field names',
+    '--text   Render as text',
+    '--schema   Show this session’s input fields, descriptions and validation rules',
+  ]
   if (suggestionTarget) {
     help.push('Use --suggestion-id ID or both --repo OWNER/NAME and --branch NAME.')
   }
@@ -60,7 +71,19 @@ function inputs(client: Client, path: string, args: string[]) {
     console.log(help.join('\n'))
     return
   }
-  const { tokens } = parseArgs({ args, options, tokens: true })
+  // Strict parseArgs rejects separate values starting with a dash. Bind Markdown
+  // bullets, diff headers and negative numbers inline, leaving flags to strict validation.
+  const normalized: string[] = []
+  for (let i = 0; i < args.length; i++) {
+    const arg = args[i]
+    const next = args[i + 1]
+    if (arg.startsWith('--') && options[arg.slice(2)]?.type === 'string'
+        && next?.startsWith('-') && !/^--[\w-]+=/.test(next) && (/\s/.test(next) || /^-\d/.test(next))) {
+      normalized.push(arg + '=' + next)
+      i++
+    } else normalized.push(arg)
+  }
+  const { tokens } = parseArgs({ args: normalized, options, tokens: true })
   let body: Record<string, unknown> = Object.create(null)
   let text = false
   let stdin = false
@@ -108,7 +131,7 @@ function inputs(client: Client, path: string, args: string[]) {
   return { body, text }
 }
 
-class Unavailable extends Error {}
+class Refused extends Error {}
 
 function session(client: Client) {
   const baseUrl = process.env.PROMPTLESS_AGENT_CONTROL_URL
@@ -121,14 +144,26 @@ function session(client: Client) {
   if (!Number.isSafeInteger(timeout) || timeout <= 0 || timeout > 2147483647) throw new Error('Invalid session timeout')
   const base = url.href.replace(/\/$/, '') + '/v1/' + client.route
   return async (suffix = '', body?: Record<string, unknown>) => {
-    const response = await fetch(base + suffix, {
-      headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json' },
-      method: body ? 'POST' : 'GET', body: JSON.stringify(body),
-      redirect: 'error', signal: AbortSignal.timeout(timeout),
+    // A command can wait for a slot before it starts. Use the session deadline
+    // throughout the request, without fetch's independent five-minute header limit.
+    const response = await new Promise<IncomingMessage>((resolve, reject) => {
+      const req = httpRequest(base + suffix, {
+        headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json' },
+        method: body ? 'POST' : 'GET',
+        signal: AbortSignal.timeout(timeout),
+        agent: false,
+      }, resolve)
+      req.on('error', reject)
+      req.end(JSON.stringify(body))
     })
-    if (response.status === 403) throw new Unavailable('Command unavailable in this session')
-    if (!response.ok) throw new Error(`Session API returned HTTP ${response.status}`)
-    return response.json()
+    const content = await text(response)
+    const status = response.statusCode ?? 0
+    if (status >= 400 && status < 500) {
+      const reason = content.trim() || response.statusMessage || 'Request refused'
+      throw new Refused(`Session API returned HTTP ${status}: ${reason}`)
+    }
+    if (status !== 200) throw new Error(`Session API returned HTTP ${status}`)
+    return JSON.parse(content) as unknown
   }
 }
 
@@ -167,7 +202,7 @@ async function main(client: Client, args: string[]) {
     }
     for (const notice of result.notices) console.error(notice)
   } catch (error) {
-    if (error instanceof Unavailable) throw error
+    if (error instanceof Refused) throw error
     throw new Error(`${error}. The command may have completed. Check its state before retrying.`)
   }
 }
