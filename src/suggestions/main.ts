@@ -3,9 +3,8 @@ import { existsSync, readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { parseArgs, type ParseArgsConfig } from 'node:util'
 
-// Each host supplies the subset of these inputs that its session accepts.
-const repo = ['repo', 'docs_repo_full_name']
-const branch = [...repo, 'branch', 'branch_name']
+const repo = ['repo']
+const branch = [...repo, 'branch']
 const target = [...branch, 'suggestion_id']
 const discussion = [...target, 'thread_id']
 const details = ['title', 'description', 'priority', 'assignees']
@@ -31,28 +30,49 @@ const commands: Record<string, string[]> = {
   'citations/comments/update': ['id', 'add_citations', 'remove_citations', 'lead'],
   'citations/comments/delete': ['id'],
 }
-type Schema = { properties?: Record<string, { description?: string }>, required?: string[] }
-type Access = Record<string, { description: string, schema: Schema }>
+const required: Record<string, string[]> = {
+  create: [...branch, 'title', 'description', 'priority'],
+  update: branch,
+  restore: ['repo', 'suggestion_id'],
+  close: ['trigger_handle', 'reason', 'suggestions'],
+  merge: commands.merge,
+  'check-pr-body': commands['check-pr-body'],
+  'threads/set-resolved': ['thread_id', 'resolved'],
+  'comments/post': ['body'],
+  'citations/list': branch,
+  'citations/add': [...branch, 'file', 'source', 'claim'],
+  'citations/withdraw': commands['citations/withdraw'],
+  'citations/comments/list': branch,
+  'citations/comments/update': ['id'],
+  'citations/comments/delete': ['id'],
+}
 const booleans = new Set(['create_pr', 'customer_requested', 'hold_auto_merge', 'draft', 'resolved'])
 const arrays = new Set(['labels', 'assignees', 'trigger_handles', 'cross_link', 'add_citations',
   'remove_citations', 'fulfill_trigger_handles', 'mention_user_ids'])
 const structured = new Set(['new_thread_anchor', 'suggestions', 'superseded_by'])
 const files = new Set(['body', 'description', 'reason', 'claim', 'lead'])
-const aliases: Record<string, string> = { docs_repo_full_name: 'repo', branch_name: 'branch' }
+
 
 function read(path: string) {
   return readFileSync(path === '-' ? 0 : path, 'utf8')
 }
 
-function inputs(path: string, schema: Schema, args: string[]) {
+function inputs(path: string, args: string[]) {
   const options: NonNullable<ParseArgsConfig['options']> = {
     'input-json': { type: 'string' }, text: { type: 'boolean' },
   }
   const fields = new Map<string, string>()
-  const help = ['--input-json @FILE|-   Read a JSON object using --schema field names', '--text   Render as text', '--schema   Show the input schema']
-  for (const [key, field] of Object.entries(schema.properties ?? {})) {
-    if (!commands[path].includes(key)) continue
-    const flag = aliases[key] ?? key.replaceAll('_', '-')
+  const help = [`doc-suggestions ${path.replaceAll('/', ' ')} [options]`, '--input-json @FILE|-   Read a JSON object using --schema field names', '--text   Render as text', '--schema   Show the input schema']
+  const needsTarget = path === 'get' || path.startsWith('threads/') || path === 'comments/post'
+  if (needsTarget) {
+    help.push('Use --suggestion-id ID or both --repo OWNER/NAME and --branch NAME.')
+  }
+  if (path === 'comments/post') {
+    help.push('Reply with --thread-id or start a thread with --new-thread-anchor.',
+      'Use --fulfill-trigger-handles in Docs and --mention-user-ids in teammate sessions.')
+  }
+  for (const key of commands[path]) {
+    const flag = key.replaceAll('_', '-')
     const names = [flag]
     if (path === 'get' && key === 'suggestion_id') names.push('id')
     if (booleans.has(key)) names.push('no-' + flag)
@@ -63,8 +83,8 @@ function inputs(path: string, schema: Schema, args: string[]) {
     }
     const value = booleans.has(key) ? '' : structured.has(key) ? ' JSON' : ' ' + key.toUpperCase()
     const flags = names.map(name => '--' + name + (name.endsWith('-file') ? ' FILE|-' : value))
-    help.push([flags.join(', '), schema.required?.includes(key) && '(required)', arrays.has(key) && '(repeatable)',
-      field.description, aliases[key] && `For JSON, --${flag} is \`${key}\`.`].filter(Boolean).join(' '))
+    help.push([flags.join(', '), required[path]?.includes(key) && '(required)',
+      arrays.has(key) && '(repeatable)'].filter(Boolean).join(' '))
   }
   if (args.includes('--help') || args.includes('-h')) {
     console.log(help.join('\n'))
@@ -101,16 +121,27 @@ function inputs(path: string, schema: Schema, args: string[]) {
     } else if (booleans.has(key)) body[key] = !name.startsWith('no-')
     else body[key] = structured.has(key) ? JSON.parse(value!) : value
   }
-  for (const key of schema.required ?? []) {
-    if (!Object.hasOwn(body, key)) throw new Error(`Missing required --${aliases[key] ?? key.replaceAll('_', '-')}`)
+  for (const key of required[path] ?? []) {
+    if (!raw && !Object.hasOwn(body, key)) throw new Error(`Missing required --${key.replaceAll('_', '-')}`)
+  }
+  if (needsTarget) {
+    const repo = body.repo ?? body.docs_repo_full_name
+    const branch = body.branch ?? body.branch_name
+    if (body.suggestion_id ? repo !== undefined || branch !== undefined : !repo || !branch) {
+      throw new Error('Pass either --suggestion-id or both --repo and --branch.')
+    }
   }
   const file = body.body_file_path
   if (typeof file === 'string' && !file.startsWith('$') && existsSync(file)) body.body_file_path = resolve(file)
   return { body, text }
 }
 
+class Unavailable extends Error {}
+
 function session() {
-  const url = new URL(process.env.PROMPTLESS_AGENT_CONTROL_URL!)
+  const baseUrl = process.env.PROMPTLESS_AGENT_CONTROL_URL
+  if (!baseUrl) throw new Error('Run doc-suggestions in a managed agent session.')
+  const url = new URL(baseUrl)
   const token = process.env.PROMPTLESS_AGENT_CONTROL_TOKEN
   if (url.protocol !== 'http:' || !['127.0.0.1', 'localhost', '[::1]'].includes(url.hostname)
       || url.username || url.password || url.search || url.hash || !token) throw new Error('Expected a local managed agent session')
@@ -123,6 +154,7 @@ function session() {
       method: body ? 'POST' : 'GET', body: JSON.stringify(body),
       redirect: 'error', signal: AbortSignal.timeout(timeout),
     })
+    if (response.status === 403) throw new Unavailable('Command unavailable in this session')
     if (!response.ok) throw new Error(`Session API returned HTTP ${response.status}`)
     return response.json()
   }
@@ -132,24 +164,16 @@ async function main(args: string[]) {
   const words = []
   while (args.length && !args[0].startsWith('-')) words.push(args.shift()!)
   const path = words.join('/')
-  const usage = 'doc-suggestions <command> [options] requires a managed agent session.'
-  if (!process.env.PROMPTLESS_AGENT_CONTROL_URL) {
-    if (!path && (!args.length || ['--help', '-h'].includes(args[0]))) return console.log(usage)
-    throw new Error(usage)
-  }
-  const request = session()
-  const access = await request() as Access
-  const available = Object.keys(commands).filter(p => Object.hasOwn(access, p))
-  if (!available.includes(path)) {
-    const group = available.filter(p => !path || p.startsWith(path + '/'))
-    if (!group.length || args.some(a => !['-h', '--help'].includes(a))) throw new Error('Command unavailable in this session')
+  const usage = 'doc-suggestions <command> [options]    Availability depends on your managed agent session.'
+  if (!Object.hasOwn(commands, path)) {
+    const group = Object.keys(commands).filter(p => !path || p.startsWith(path + '/'))
+    if (!group.length || args.some(a => !['-h', '--help'].includes(a))) throw new Error('Unknown command')
     return console.log([usage, ...group.map(p => p.replaceAll('/', ' '))].join('\n'))
   }
-  const { schema, description } = access[path]
-  if (args.includes('--schema')) return console.log(JSON.stringify(schema, null, 2))
-  if (args.includes('--help') || args.includes('-h')) console.log(description)
-  const parsed = inputs(path, schema, args)
+  if (args.includes('--schema')) return console.log(JSON.stringify(await session()('/' + path + '/schema'), null, 2))
+  const parsed = inputs(path, args)
   if (!parsed) return
+  const request = session()
   try {
     const result = await request('/' + path + (parsed.text ? '?text=true' : ''), parsed.body) as {
       output: string, is_error: boolean, exit_code: number, notices: string[]
@@ -170,6 +194,7 @@ async function main(args: string[]) {
     }
     for (const notice of result.notices) console.error(notice)
   } catch (error) {
+    if (error instanceof Unavailable) throw error
     throw new Error(`${error}. The command may have completed. Check its state before retrying.`)
   }
 }

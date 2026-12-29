@@ -265,16 +265,18 @@ Output is JSON on stdout. A failure is one `promptless-error:` JSON line on stde
 ## Documentation suggestions
 
 `doc-suggestions` runs in a managed Promptless for Docs or Gen7 teammate session.
-Run `doc-suggestions --help` to see the commands available to your role. Use
+Run `doc-suggestions --help` offline for the command list. The API checks your role on each request. Use
 `doc-suggestions <command> --help` for flags or `--schema` for the JSON fields
 accepted by `--input-json @file.json` and `--input-json -`. Output defaults to JSON.
 Add `--text` for readable output. Save warnings go to stderr.
 
 - In Promptless for Docs, Workers use `create` and `update` and can ask the runtime to open a PR.
-  Dispatch handles `close` and `merge`. Address discussions with `--repo` and `--branch`.
+  Dispatch handles `close` and `merge`.
 - In Gen7, Workers use `record` after pushing a branch or opening a PR or MR.
-  The last teammate to record it takes responsibility for upkeep. Both Dispatch and Workers
-  address discussions with `--suggestion-id`.
+  The last teammate to record it takes responsibility for upkeep.
+
+In either environment, use `--suggestion-id ID` or `--repo OWNER/NAME --branch NAME`
+with `get`, `threads list`, `comments post` and `threads set-resolved`.
 
 ## Release writer sessions
 
