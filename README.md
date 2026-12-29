@@ -262,13 +262,23 @@ A change applies at once. Nobody approves it first. Each change takes `--evidenc
 
 Output is JSON on stdout. A failure is one `promptless-error:` JSON line on stderr and exit code `1`, and a usage error is exit code `2`. Run `who-is-who <subcommand> --help` for the options of each subcommand.
 
-## Documentation suggestions
+## Managed documentation commands
 
-`doc-suggestions` runs in a managed Promptless for Docs or Gen7 teammate session.
-Run `doc-suggestions --help` offline for the command list. The API checks your role on each request. Use
-`doc-suggestions <command> --help` for flags or `--schema` for the JSON fields
-accepted by `--input-json @file.json` and `--input-json -`. Output defaults to JSON.
-Add `--text` for readable output. Save warnings go to stderr.
+These executables use the local managed session's bearer token. The API checks the caller's role
+on each request. Run any executable with `--help` offline to list commands and flags.
+Use `--schema` in a session for the JSON fields accepted by `--input-json @file.json`
+and `--input-json -`. Output defaults to JSON. Add `--text` for readable output.
+Save warnings go to stderr.
+
+| Executable | Commands |
+| --- | --- |
+| `legacy-doc-suggestions` (alias `doc-suggestions`) | Suggestions, discussions and PR body checks |
+| `legacy-doc-citations` | `list`, `add`, `withdraw` and `comments list\|update\|delete` |
+| `legacy-doc-triggers` | `history`, `set-status` and `fulfill-reply` |
+| `legacy-doc-notifications` | `slack send`, `slack upload`, `teams send`, `jira comment` and `email send` |
+
+`doc-suggestions citations list` and `legacy-doc-citations list` call the same endpoint.
+For suggestions, the available operations depend on the session.
 
 - In Promptless for Docs, Workers use `create` and `update` and can ask the runtime to open a PR.
   Dispatch handles `close` and `merge`.
