@@ -15,7 +15,6 @@ const suggestions: Record<string, string> = {
   record: 'Record an open review with --pr-url or a pushed branch with --repo and --branch. A new branch without a review needs title, description and priority. Recording makes the teammate responsible for upkeep.',
   create: 'Save a suggestion on a docs branch. Use --link-pr-url for an existing review instead of --create-pr or --draft.\n' + publication,
   update: 'Revise a saved suggestion. Supplied --labels and --assignees replace their respective lists. Use --docs-pr-url instead of --create-pr to link a review. Explain --cross-link with --cross-link-reason.\n' + publication,
-  restore: 'Restore a saved CCMS suggestion branch into the workspace for editing.',
   close: 'Close suggestions under the authorizing trigger. Pass --suggestions as a JSON array of repository and branch objects. Use --superseded-by for the surviving branch.',
   merge: 'Merge the open review for --suggestion-id only when --trigger-handle carries a request to publish or merge.',
   'check-pr-body': 'Check the local Markdown file at --body-file-path for the suggestion’s managed screenshot URLs.',

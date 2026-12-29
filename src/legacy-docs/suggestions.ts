@@ -20,7 +20,6 @@ run({
     record: { optional: [...branch, ...details, 'assignees', 'pr_url', 'trigger'] },
     create: { required: [...branch, ...details], optional: [...publication, 'link_pr_url'] },
     update: { required: branch, optional: [...details, ...publication, 'docs_pr_url', 'cross_link', 'cross_link_reason'] },
-    restore: { required: ['repo', 'suggestion_id'] },
     close: { required: ['trigger_handle', 'reason', 'suggestions'], optional: ['superseded_by'] },
     merge: { required: ['trigger_handle', 'suggestion_id'] },
     'check-pr-body': { required: ['suggestion_id', 'body_file_path'] },
