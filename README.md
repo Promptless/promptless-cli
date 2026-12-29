@@ -262,6 +262,20 @@ A change applies at once. Nobody approves it first. Each change takes `--evidenc
 
 Output is JSON on stdout. A failure is one `promptless-error:` JSON line on stderr and exit code `1`, and a usage error is exit code `2`. Run `who-is-who <subcommand> --help` for the options of each subcommand.
 
+## Documentation suggestions
+
+`doc-suggestions` runs in a managed Promptless for Docs or Gen7 teammate session.
+Run `doc-suggestions --help` to see the commands available to your role. Use
+`doc-suggestions <command> --help` for flags or `--schema` for the JSON fields
+accepted by `--input-json @file.json` and `--input-json -`. Output defaults to JSON.
+Add `--text` for readable output. Save warnings go to stderr.
+
+- In Promptless for Docs, Workers use `create` and `update` and can ask the runtime to open a PR.
+  Dispatch handles `close` and `merge`. Address discussions with `--repo` and `--branch`.
+- In Gen7, Workers use `record` after pushing a branch or opening a PR or MR.
+  The last teammate to record it takes responsibility for upkeep. Both Dispatch and Workers
+  address discussions with `--suggestion-id`.
+
 ## Release writer sessions
 
 `promptless-comms` runs inside a managed release writer session. It uses the local session credential and has no customer delivery or approval command.
