@@ -13,6 +13,7 @@ const suggestions: Record<string, string> = {
   list: 'List suggestions newest first. Use --status open (default) or all. Filter with --repo OWNER/NAME.',
   get: 'Read the saved suggestion, including the branch and linked review.',
   record: 'Record an open review with --pr-url or a pushed branch with --repo and --branch. A new branch without a review needs title, description and priority. Recording makes the teammate responsible for upkeep.',
+  'set-labels': 'Replace the labels of an open or closed suggestion with the complete --labels list. The labels on its pull or merge request do not change.',
   create: 'Save a suggestion on a docs branch. Use --link-pr-url for an existing review instead of --create-pr or --draft.\n' + publication,
   update: 'Revise a saved suggestion. Supplied --labels and --assignees replace their respective lists. Use --docs-pr-url instead of --create-pr to link a review. Explain --cross-link with --cross-link-reason.\n' + publication,
   close: 'Close suggestions under the authorizing trigger. Pass --suggestions as a JSON array of repository and branch objects. Use --superseded-by for the surviving branch.',

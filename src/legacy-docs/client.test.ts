@@ -72,6 +72,8 @@ test('help is local and each invocation sends one authorized request', async t =
   await run(['get', '--id', 's'], 2, '', 'https://example.com')
   await run(['threads', 'list', '--repo', 'acme/docs'], 2)
   await run(['threads', 'list', '--repo', 'acme/docs', '--branch', 'a', '--suggestion-id', 's'], 2)
+  await run(['set-labels', '--suggestion-id', 's'], 2)
+  await run(['set-labels', '--labels', 'x'], 2)
   assert.deepEqual(posts, [])
 
   assert.deepEqual(await run(['update', '--repo', 'acme/docs', '--branch', 'a', '--labels', 'x', '--labels', 'y',
@@ -80,12 +82,16 @@ test('help is local and each invocation sends one authorized request', async t =
   await run(['update', '--input-json', '-'], 0, '{"description":null,"labels":[]}')
   await run(['threads', 'list', '--repo', 'acme/docs', '--branch', 'a'])
   await run(['threads', 'list', '--suggestion-id', 's'])
+  await run(['set-labels', '--suggestion-id', 's', '--labels', 'x', '--labels', 'y'])
+  await run(['set-labels', '--repo', 'acme/docs', '--branch', 'a', '--labels', 'x'])
   assert.deepEqual(posts, [
     ['/v1/doc-suggestions/update?text=true', { repo: 'acme/docs', branch: 'a', labels: ['x', 'y'], draft: false, description: 'text\n' }],
     ['/v1/doc-suggestions/comments/post', { suggestion_id: 's', new_thread_anchor: { line: 1 }, body: 'hi', mention_user_ids: ['u'] }],
     ['/v1/doc-suggestions/update', { description: null, labels: [] }],
     ['/v1/doc-suggestions/threads/list', { repo: 'acme/docs', branch: 'a' }],
     ['/v1/doc-suggestions/threads/list', { suggestion_id: 's' }],
+    ['/v1/doc-suggestions/set-labels', { suggestion_id: 's', labels: ['x', 'y'] }],
+    ['/v1/doc-suggestions/set-labels', { repo: 'acme/docs', branch: 'a', labels: ['x'] }],
   ])
   posts.length = 0
   const reply = ['comments', 'post', '--suggestion-id', 's', '--thread-id', 't', '--body']
