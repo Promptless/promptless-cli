@@ -17,11 +17,17 @@ export type PrLifecycleEvent = 'opened' | 'first_approval' | 'merge' | 'updated'
 
 export const PR_LIFECYCLE_EVENTS: readonly PrLifecycleEvent[] = ['opened', 'first_approval', 'merge', 'updated']
 
-export interface BillingStatus {
-  status: 'pending' | 'trialing' | 'active' | 'exempt'
-  /** ISO 8601 timestamp, or null when no trial was started. */
+export interface SetupEntitlements {
   trial_end: string | null
+  card_on_file: boolean
 }
+
+export type YCPreview =
+  | { status: 'available'; company_id: string; company_name: string | null; requires_workspace_choice: boolean }
+  | { status: 'no_match' }
+  | { status: 'attached'; organization_id: string | null }
+
+export type YCTerms = { status: 'new' } | { status: 'trial'; trial_end: string } | { status: 'review' }
 
 export interface InstalledRepo {
   full_name: string
@@ -57,8 +63,9 @@ export interface SetupTrigger {
 /** `GET /organizations/{org}/setup/status`. */
 export interface SetupStatus {
   onboarding_completed: boolean
-  /** Null when the organization has no commerce row. */
-  billing: BillingStatus | null
+  entitlements: SetupEntitlements
+  yc_pending: boolean
+  yc: boolean
   github: {
     connected: boolean
     installations: GitHubInstallation[]
@@ -122,7 +129,7 @@ export interface ConfigValidationIssue {
   line: number | null
 }
 
-/** `POST /organizations/{org}/onboarding/complete`. The trial it starts is read back from `setup/status`. */
+/** `POST /organizations/{org}/onboarding/complete`. Read any trial from `setup/status`. */
 export interface OnboardingCompleteResponse {
   status: 'ok'
 }
@@ -217,6 +224,24 @@ export async function getSetupStatus(client: SetupClient, orgId: string): Promis
     }
     throw err
   }
+}
+
+/** Check a verified email or a single-use code, without consuming the deal. */
+export function previewYC(client: SetupClient, orgId: string, code: string | null): Promise<YCPreview> {
+  return request('POST', `${orgPath(orgId)}/onboarding/yc-preview`, { ...client, body: { claim_token: code } })
+}
+
+/** Read the selected workspace’s trial terms before applying the deal. */
+export function getYCTerms(client: SetupClient, orgId: string): Promise<YCTerms> {
+  return request('GET', `${orgPath(orgId)}/onboarding/yc-terms`, client)
+}
+
+/** Submit the resolved company with the same proof as the preview. */
+export function claimYC(client: SetupClient, orgId: string, companyId: string, code: string | null): Promise<{ claimed: boolean }> {
+  return request('POST', `${orgPath(orgId)}/onboarding/claim-yc`, {
+    ...client,
+    body: { company_id: companyId, claim_token: code },
+  })
 }
 
 export function postDocsCandidates(

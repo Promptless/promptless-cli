@@ -8,7 +8,9 @@ import type { GateChoice, GateDeps, GateEvent } from './github'
 function status(connected: boolean, pending: string[] = []): SetupStatus {
   return {
     onboarding_completed: false,
-    billing: null,
+    entitlements: { trial_end: null, card_on_file: false },
+    yc_pending: false,
+    yc: false,
     github: {
       connected,
       installations: connected

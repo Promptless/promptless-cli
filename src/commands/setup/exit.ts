@@ -1,4 +1,4 @@
-import type { BillingStatus } from '../../lib/setup-api'
+import type { SetupEntitlements } from '../../lib/setup-api'
 
 // The exit block: a short summary printed to stdout in the normal scrollback,
 // so it stays after the prompts are gone. Shape from PostHog's exit line (MIT,
@@ -9,7 +9,7 @@ export interface ExitBlockInput {
   apiBaseUrl: string
   docsRepo: string
   sourceRepos: string[] | 'all'
-  billing: BillingStatus | null
+  entitlements: SetupEntitlements
   /** The trigger a backfill was started for, or null when none was started. */
   backfillTriggerKey: string | null
 }
@@ -42,10 +42,11 @@ export function buildExitBlock(input: ExitBlockInput): ExitLine[] {
     { kind: 'dashboard', text: `Dashboard: ${input.appBaseUrl}/configuration` },
   ]
 
-  if (input.billing?.status === 'trialing' && input.billing.trial_end !== null) {
+  const { trial_end, card_on_file } = input.entitlements
+  if (trial_end && Date.parse(trial_end) > Date.now()) {
     lines.push({
       kind: 'trial',
-      text: `Free trial ends ${formatTrialEnd(input.billing.trial_end)}. Add a card at ${input.appBaseUrl}/settings/billing`,
+      text: `Free trial ends ${formatTrialEnd(trial_end)}.${card_on_file ? '' : ` Add a card at ${input.appBaseUrl}/onboarding/plan`}`,
     })
   }
   if (input.backfillTriggerKey !== null) {

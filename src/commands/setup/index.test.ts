@@ -38,6 +38,11 @@ describe('promptless setup without a TTY', () => {
   let apiBaseUrl: string
   let configDir: string
   const requests: string[] = []
+  let pending = false
+  let multiple = false
+  let failure: { route: string; status: number; code: string } | null = null
+  let isAdmin = true
+  const claims: unknown[] = []
 
   before(async () => {
     server = createServer((req, res) => {
@@ -49,6 +54,9 @@ describe('promptless setup without a TTY', () => {
         const reply = (status: number, body: unknown): void => {
           res.writeHead(status, { 'Content-Type': 'application/json' })
           res.end(JSON.stringify(body))
+        }
+        if (failure && key.endsWith('/' + failure.route)) {
+          return reply(failure.status, failure.status === 200 ? { status: failure.code } : { error: failure.code })
         }
         switch (key) {
           case 'POST /v1/auth/email-code':
@@ -78,11 +86,25 @@ describe('promptless setup without a TTY', () => {
           case `GET /organizations/${ORG}/setup/status`:
             return reply(200, {
               onboarding_completed: false,
-              billing: null,
+              entitlements: { trial_end: null, card_on_file: false },
+              yc_pending: pending,
+              yc: false,
               github: { connected: false, installations: [], pending_approval: [] },
               doc_collections: [],
               triggers: [],
             })
+          case `POST /organizations/${ORG}/onboarding/yc-preview`:
+            if (JSON.parse(raw).claim_token === 'other-workspace') {
+              return reply(200, { status: 'attached', organization_id: null, organization_name: null })
+            }
+            if (JSON.parse(raw).claim_token === 'invalid-code') return reply(400, { error: 'claim_token_invalid' })
+            return reply(200, { status: 'available', company_name: 'Acme Labs', company_id: '99', requires_workspace_choice: multiple })
+          case `GET /organizations/${ORG}/onboarding/yc-terms`:
+            if (!isAdmin) return reply(403, { detail: 'Admin required' })
+            return reply(200, { status: 'trial', trial_end: '2099-10-15T00:00:00Z' })
+          case `POST /organizations/${ORG}/onboarding/claim-yc`:
+            claims.push(JSON.parse(raw))
+            return reply(200, { claimed: true })
           case 'POST /integrations/github/begin':
             return reply(200, { redirect_url: 'https://github.com/apps/promptless/installations/new?state=s' })
           default:
@@ -101,17 +123,19 @@ describe('promptless setup without a TTY', () => {
     rmSync(configDir, { recursive: true, force: true })
   })
 
-  function runSetup(args: string[]): Promise<Run> {
+  function runSetup(args: string[], input = ''): Promise<Run> {
     const env = { ...process.env }
-    delete env.PROMPTLESS_CLI_API_SECRET
+    if (args.includes('--email')) delete env.PROMPTLESS_CLI_API_SECRET
+    else env.PROMPTLESS_CLI_API_SECRET = KEY
     env.PROMPTLESS_API_BASE_URL = apiBaseUrl
     env.PROMPTLESS_APP_BASE_URL = 'https://app.example.test'
     env.PROMPTLESS_CLI_DEVELOPER_CONFIG_FILE = join(configDir, 'env')
     const child = spawn(process.execPath, ['--import', 'tsx', 'src/cli.ts', 'setup', ...args], {
       cwd: REPO_ROOT,
       env,
-      stdio: ['ignore', 'pipe', 'pipe'],
+      stdio: ['pipe', 'pipe', 'pipe'],
     })
+    child.stdin.end(input)
     let stdout = ''
     let stderr = ''
     child.stdout.on('data', (chunk: Buffer) => (stdout += chunk.toString('utf8')))
@@ -143,6 +167,114 @@ describe('promptless setup without a TTY', () => {
       'POST /integrations/github/begin',
     ])
     assert.match(readFileSync(join(configDir, 'env'), 'utf8'), new RegExp(`^PROMPTLESS_CLI_API_SECRET=${KEY}$`, 'm'))
+  })
+
+  it('applies the verified company to the signed-in workspace and proceeds directly to GitHub', async () => {
+    pending = true
+    const skipped = await runSetup(['--skip-yc'])
+    assert.equal(skipped.exitCode, 3)
+    assert.match(skipped.stdout, /GitHub App/)
+    assert.deepEqual(claims, [])
+    const run = await runSetup(['--no-browser'])
+    assert.equal(run.exitCode, 3)
+    assert.match(run.stderr, /YC deal applied.*15 Oct 2099/)
+    assert.match(run.stdout, /GitHub App/)
+    assert.equal(nextLine(run.stdout), `${SETUP_COMMAND} --no-browser`)
+    assert.deepEqual(claims.splice(0), [{ company_id: '99', claim_token: null }])
+    pending = false
+  })
+
+  it('needs an explicit destination before consuming a deal when several workspaces qualify', async () => {
+    pending = true
+    multiple = true
+    try {
+      for (const args of [[], ['--yc-code']]) {
+        const choose = await runSetup(args, 'private-code')
+        assert.equal(choose.exitCode, 3)
+        assert.equal(nextLine(choose.stdout), [SETUP_COMMAND, ...args, '--org <id>'].join(' '))
+        assert.ok(!(choose.stderr + choose.stdout).includes('private-code'))
+        assert.deepEqual(claims, [])
+      }
+      const selected = await runSetup(['--org', ORG])
+      assert.match(selected.stdout, /GitHub App/)
+      assert.deepEqual(claims.splice(0), [{ company_id: '99', claim_token: null }])
+    } finally {
+      pending = false
+      multiple = false
+    }
+  })
+
+  it('continues to GitHub on definitive automatic denials and stops for an explicit code', async () => {
+    pending = true
+    try {
+      for (const [route, status, code] of [
+        ['yc-preview', 409, 'company_unresolved'],
+        ['yc-terms', 409, 'existing_billing_terms'],
+        ['yc-terms', 200, 'review'],
+        ['claim-yc', 409, 'call_required'],
+      ] as const) {
+        failure = { route, status, code }
+        const run = await runSetup([])
+        assert.match(run.stderr, /YC pricing wasn't applied/)
+        assert.match(run.stdout, /GitHub App/)
+        const explicit = await runSetup(['--yc-code'], 'private-code')
+        assert.equal(explicit.exitCode, 1)
+        assert.ok(!(explicit.stderr + explicit.stdout).includes('private-code'))
+      }
+      assert.deepEqual(claims, [])
+    } finally {
+      failure = null
+      pending = false
+    }
+  })
+
+  it('keeps transient errors retryable before setup finishes', async () => {
+    pending = true
+    try {
+      for (const [status, code] of [[409, 'billing_busy'], [429, 'rate_limited'], [503, 'call_required']] as const) {
+        failure = { route: 'claim-yc', status, code }
+        const run = await runSetup([])
+        assert.equal(run.exitCode, 1)
+        assert.doesNotMatch(run.stdout, /GitHub App/)
+      }
+      assert.deepEqual(claims, [])
+    } finally {
+      failure = null
+      pending = false
+    }
+  })
+
+  it('uses a YC code once via stdin and keeps it out of output and resume commands', async () => {
+    const code = 'private-code'
+    const run = await runSetup(['--yc-code'], code)
+    assert.equal(nextLine(run.stdout), SETUP_COMMAND)
+    assert.deepEqual(claims.splice(0), [{ company_id: '99', claim_token: code }])
+    assert.ok(!(run.stderr + run.stdout).includes(code))
+    const invalid = await runSetup(['--yc-code'], 'invalid-code')
+    assert.equal(invalid.exitCode, 1)
+    assert.ok(!(invalid.stderr + invalid.stdout).includes('invalid-code'))
+    assert.deepEqual(claims, [])
+  })
+
+  it('offers a workspace switch if the company already used the deal elsewhere', async () => {
+    const run = await runSetup(['--yc-code'], 'other-workspace')
+    assert.equal(run.exitCode, 1)
+    assert.match(run.stderr, /--org <id>.*invitation/)
+    assert.deepEqual(claims, [])
+  })
+
+  it('requires admin access for automatic application', async () => {
+    pending = true
+    isAdmin = false
+    try {
+      const denied = await runSetup([])
+      assert.equal(denied.exitCode, 1)
+      assert.match(denied.stderr, /admin_required/)
+      assert.deepEqual(claims, [])
+    } finally {
+      pending = false
+      isAdmin = true
+    }
   })
 
   it('exits 2 with an error line for an argument error', async () => {

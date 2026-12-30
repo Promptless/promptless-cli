@@ -189,6 +189,7 @@ describe('signIn', () => {
         email: 'dev@acme.com',
         orgId: 'org_new',
         orgName: 'Acme',
+        orgSelected: false,
       })
     })
 
@@ -227,6 +228,7 @@ describe('signIn', () => {
       )
       assert.equal(calls.verified[0].public_key, calls.verified[1].public_key)
       assert.equal(session.orgId, 'org_b')
+      assert.equal(session.orgSelected, true)
     })
 
     it('sends --org as the organization without asking', async () => {
@@ -420,6 +422,7 @@ describe('signIn', () => {
       const { deps, calls } = fake({ savedKey: 'sk-pl-saved', me: { 'sk-pl-saved': me('dev@acme.com', 'org_a', 'Acme') } })
       const session = await signIn(options({ email: 'dev@acme.com', interactive: false }), deps)
       assert.equal(session.client.apiSecret, 'sk-pl-saved')
+      assert.equal(session.orgSelected, false)
       assert.deepEqual(calls.sent, [])
       assert.deepEqual(calls.saved, [])
     })
@@ -448,6 +451,7 @@ describe('signIn', () => {
       })
       const session = await signIn(options({ email: 'dev@acme.com', org: 'org_a', interactive: false }), deps)
       assert.equal(session.client.apiSecret, 'sk-pl-env')
+      assert.equal(session.orgSelected, true)
       assert.deepEqual(calls.saved, [])
     })
 

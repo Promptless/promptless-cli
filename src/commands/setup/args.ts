@@ -17,6 +17,8 @@ export interface SetupFlags {
   browser: boolean
   openBrowser: boolean
   backfill: boolean
+  ycCode: boolean
+  skipYC: boolean
 }
 
 /** One flag as given, with `--flag=value` split into name and value. A pause rebuilds the command from these. */
@@ -38,7 +40,7 @@ const VALUE_FLAGS = new Set([
   '--code',
   '--org-name',
 ])
-const SWITCHES = new Set(['--browser', '--no-browser', '--backfill'])
+const SWITCHES = new Set(['--yc-code', '--skip-yc', '--browser', '--no-browser', '--backfill'])
 
 function badArguments(message: string): SetupError {
   return new SetupError('bad_arguments', message)
@@ -103,13 +105,23 @@ export function parseSetupArgs(argv: string[]): ParsedArgs {
     browser: false,
     openBrowser: true,
     backfill: false,
+    ycCode: false,
+    skipYC: false,
   }
   const args: SetupArg[] = []
 
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i]
     if (arg === '-h' || arg === '--help') return { kind: 'help' }
+    if (arg.startsWith('--yc-code=')) throw badArguments('--yc-code reads the code from a hidden prompt or stdin.')
     if (SWITCHES.has(arg)) {
+      if (arg === '--yc-code') {
+        if (argv[i + 1] && !argv[i + 1].startsWith('--') && argv[i + 1] !== '-h') {
+          throw badArguments('--yc-code reads the code from a hidden prompt or stdin.')
+        }
+        flags.ycCode = true
+      }
+      if (arg === '--skip-yc') flags.skipYC = true
       if (arg === '--browser') flags.browser = true
       if (arg === '--no-browser') flags.openBrowser = false
       if (arg === '--backfill') flags.backfill = true
@@ -157,6 +169,7 @@ export function parseSetupArgs(argv: string[]): ParsedArgs {
     }
   }
 
+  if (flags.skipYC && flags.ycCode) throw badArguments('Choose --skip-yc or --yc-code.')
   if (flags.code !== null && flags.email === null) throw badArguments('--code needs --email')
   if (flags.browser && (flags.email !== null || flags.code !== null)) {
     throw badArguments('--browser signs in on the web page, so it does not take --email or --code')

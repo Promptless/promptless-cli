@@ -1,6 +1,8 @@
 import { API_BASE_URL, APP_BASE_URL, ApiError, AuthError, NetworkError } from '../../lib/api'
 import { emitError } from '../../lib/errors'
 import type { ErrorLine } from '../../lib/errors'
+import { getSetupStatus } from '../../lib/setup-api'
+import { applyYC } from './yc'
 import { readOriginGitHubRepo } from '../../lib/git-remote'
 import { parseSetupArgs } from './args'
 import type { SetupArg, SetupFlags } from './args'
@@ -31,6 +33,8 @@ options:
                             owner, else the email's local part.
   --browser                 Sign in on the Promptless sign-in page instead of with an
                             emailed code. Not with --email or --code.
+  --yc-code                 Apply a YC promo code at a hidden prompt or from stdin.
+  --skip-yc                 Skip the deal. Applying later may need billing review.
   --docs-repo <owner/repo>  Use this documentation repository instead of asking.
   --source-repo <owner/repo>
                             Update the docs when a pull request merges here. Repeat for
@@ -47,8 +51,8 @@ description:
   Signs in (reusing the saved API key when it still works), waits for the
   Promptless GitHub App to be installed, finds your documentation repository,
   and adds it to your organization's promptless.yaml together with a trigger
-  on the source repositories you choose. Completes onboarding, which starts the
-  free trial, and can run Promptless on recent merged pull requests.
+  on the source repositories you choose. Completes onboarding and can run
+  Promptless on recent merged pull requests.
 
   Sign-in emails an 8-digit code and creates the account and organization when
   the email has none. Ten wrong codes in a row lock the email out of codes for
@@ -59,6 +63,11 @@ description:
   repository and is written by Promptless. Setup writes nothing to the current
   repository; the only local file it writes is the API key in the config file
   that \`promptless login\` uses.
+
+  If your verified email matches a YC deal, setup applies it automatically
+  if you administer one workspace. For several, choose one during terminal
+  sign-in or use --org. With another address, use --yc-code. In an agent session,
+  provide the code on stdin. Apply it before finishing setup.
 
   Running setup again skips every step that is already done.
 
@@ -121,7 +130,9 @@ async function runScreens(flags: SetupFlags, interactive: boolean, state: RunSta
     gitRemoteOwner: cwdRepo?.owner ?? null,
   })
   state.signedIn = true
-  const status = await connectGitHub(session, flags.openBrowser, interactive)
+  const initial = await getSetupStatus(session.client, session.orgId)
+  await applyYC(session, initial, flags, interactive)
+  const status = await connectGitHub(session, flags.openBrowser, interactive, initial)
   const docs = await findDocsRepo(session, status, flags.docsRepo, cwdRepo, interactive)
   const sources = await chooseSourceRepos(status, docs.repo, docs.existing, flags.sourceRepos, cwdRepo, interactive)
 
@@ -158,7 +169,7 @@ async function runScreens(flags: SetupFlags, interactive: boolean, state: RunSta
         apiBaseUrl: API_BASE_URL,
         docsRepo: docs.repo,
         sourceRepos: sources.repos,
-        billing: finalStatus.billing,
+        entitlements: finalStatus.entitlements,
         backfillTriggerKey,
       }),
     ),
@@ -166,8 +177,9 @@ async function runScreens(flags: SetupFlags, interactive: boolean, state: RunSta
 }
 
 /** Print what the run needs and the `Next:` command on stdout, and exit 3. */
-function pause(paused: SetupPause, args: SetupArg[], signedIn: boolean): never {
-  process.stdout.write(`\n${renderPause(paused, args, signedIn)}`)
+function pause(paused: SetupPause, args: SetupArg[], state: RunState): never {
+  if (state.signedIn && paused.change.add?.name !== '--org') args = args.filter(arg => arg.name !== '--yc-code')
+  process.stdout.write(`\n${renderPause(paused, args, state.signedIn)}`)
   process.exit(3)
 }
 
@@ -190,7 +202,7 @@ export function runSetup(argv: string[]): never {
   const state: RunState = { signedIn: false }
   void runScreens(flags, interactive, state).then(
     () => process.exit(0),
-    (err: unknown) => (err instanceof SetupPause ? pause(err, args, state.signedIn) : fail(err)),
+    (err: unknown) => (err instanceof SetupPause ? pause(err, args, state) : fail(err)),
   )
   return undefined as never
 }

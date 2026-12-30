@@ -35,6 +35,8 @@ describe('parseSetupArgs', () => {
       browser: false,
       openBrowser: true,
       backfill: false,
+      ycCode: false,
+      skipYC: false,
     })
   })
 
@@ -69,8 +71,17 @@ describe('parseSetupArgs', () => {
         browser: false,
         openBrowser: false,
         backfill: true,
+        ycCode: false,
+        skipYC: false,
       },
     )
+  })
+
+  it('keeps the YC proof out of command arguments', () => {
+    for (const argv of [['--yc-code', 'private'], ['--yc-code=private']]) {
+      assert.throws(() => parseSetupArgs(argv), (err) => err instanceof SetupError && !err.message.includes('private'))
+    }
+    rejects(['--skip-yc', '--yc-code'])
   })
 
   it('reads --browser', () => {

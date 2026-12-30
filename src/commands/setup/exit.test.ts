@@ -12,7 +12,7 @@ const BASE: ExitBlockInput = {
   apiBaseUrl: API,
   docsRepo: 'acme/docs',
   sourceRepos: ['acme/api', 'acme/web'],
-  billing: null,
+  entitlements: { trial_end: null, card_on_file: false },
   backfillTriggerKey: null,
 }
 
@@ -33,19 +33,17 @@ describe('buildExitBlock', () => {
   })
 
   it('adds the trial line while trialing', () => {
-    const input: ExitBlockInput = { ...BASE, billing: { status: 'trialing', trial_end: '2026-10-15T00:00:00+00:00' } }
+    const input: ExitBlockInput = { ...BASE, entitlements: { card_on_file: false, trial_end: '2099-10-15T00:00:00+00:00' } }
     assert.deepEqual(kinds(input).slice(0, 3), ['headline', 'dashboard', 'trial'])
     const trial = lineOf(input, 'trial')
-    assert.ok(trial.includes(formatTrialEnd('2026-10-15T00:00:00+00:00')))
-    assert.ok(trial.endsWith(`${APP}/settings/billing`))
+    assert.ok(trial.includes(formatTrialEnd('2099-10-15T00:00:00+00:00')))
+    assert.ok(trial.endsWith(`${APP}/onboarding/plan`))
   })
 
-  it('omits the trial line for every other billing state', () => {
-    for (const status of ['pending', 'active', 'exempt'] as const) {
-      const input: ExitBlockInput = { ...BASE, billing: { status, trial_end: '2026-10-15T00:00:00+00:00' } }
-      assert.equal(kinds(input).includes('trial'), false, status)
-    }
-    assert.equal(kinds({ ...BASE, billing: { status: 'trialing', trial_end: null } }).includes('trial'), false)
+  it('omits expired trials and only asks for a missing card', () => {
+    assert.equal(kinds({ ...BASE, entitlements: { card_on_file: false, trial_end: '2000-01-01T00:00:00Z' } }).includes('trial'), false)
+    const active = { ...BASE, entitlements: { card_on_file: true, trial_end: '2099-01-01T00:00:00Z' } }
+    assert.equal(lineOf(active, 'trial').includes('Add a card'), false)
   })
 
   it('links backfill progress and drops the merge-a-PR step once a backfill started', () => {
