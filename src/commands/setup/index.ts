@@ -65,8 +65,8 @@ description:
   that \`promptless login\` uses.
 
   If your verified email matches a YC deal, setup applies it automatically
-  if you administer one workspace. If you administer several, use --org to
-  choose one. With another address, use --yc-code. In an agent session,
+  if you administer one workspace. For several, choose one during terminal
+  sign-in or use --org. With another address, use --yc-code. In an agent session,
   provide the code on stdin. Apply it before finishing setup.
 
   Running setup again skips every step that is already done.

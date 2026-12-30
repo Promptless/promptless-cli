@@ -102,6 +102,7 @@ describe('setup screens without a TTY', () => {
       email: 'agent@acme.com',
       orgId: ORG,
       orgName: 'Acme',
+      orgSelected: false,
     }
   })
 

@@ -38,7 +38,7 @@ export async function applyYC(session: Session, status: SetupStatus, flags: Setu
   if (flags.skipYC || (!flags.ycCode && !status.yc_pending)) return
   const code = flags.ycCode ? await readYCCode(interactive) : null
   try {
-    await applyToWorkspace(session, code, flags.org)
+    await applyToWorkspace(session, code)
   } catch (error) {
     // A definitive denial must not block ordinary setup. Keep transient errors retryable before setup finishes.
     if (code === null && error instanceof ApiError && error.status === 409 &&
@@ -50,7 +50,7 @@ export async function applyYC(session: Session, status: SetupStatus, flags: Setu
   }
 }
 
-async function applyToWorkspace(session: Session, code: string | null, selectedOrg: string | null): Promise<void> {
+async function applyToWorkspace(session: Session, code: string | null): Promise<void> {
   const { client, orgId, orgName } = session
   const offer = await previewYC(client, orgId, code)
   if (offer.status === 'attached') {
@@ -63,7 +63,7 @@ async function applyToWorkspace(session: Session, code: string | null, selectedO
   if (offer.status !== 'available' || typeof offer.company_id !== 'string' || !/^[1-9][0-9]*$/.test(offer.company_id)) {
     throw changed()
   }
-  if (offer.requires_workspace_choice !== false && selectedOrg !== orgId) {
+  if (offer.requires_workspace_choice !== false && !session.orgSelected) {
     throw new SetupPause([
       `You administer multiple workspaces. Choose which one should get the YC deal with --org. The current workspace is ${orgName} (${orgId}).`,
       'Only one workspace can use the deal. You can continue without it with --skip-yc.',

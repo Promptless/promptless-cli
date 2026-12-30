@@ -65,6 +65,8 @@ export interface Session {
   email: string
   orgId: string
   orgName: string
+  /** The user chose this workspace via --org or the terminal picker in this run. */
+  orgSelected: boolean
 }
 
 export type ExpiredCodeChoice = 'cancel' | 'resend'
@@ -254,10 +256,10 @@ function environmentKeyError(me: WhoamiResponse | null, opts: SignInOptions): Se
   )
 }
 
-function signedIn(apiSecret: string, me: WhoamiResponse): Session {
+function signedIn(apiSecret: string, me: WhoamiResponse, selectedOrg: string | null): Session {
   const orgName = me.organization_name ?? me.organization_id
   done(`Signed in as ${me.email}, organization ${orgName}`)
-  return { client: { apiSecret }, email: me.email, orgId: me.organization_id, orgName }
+  return { client: { apiSecret }, email: me.email, orgId: me.organization_id, orgName, orgSelected: selectedOrg === me.organization_id }
 }
 
 async function browserSession(opts: SignInOptions, deps: SignInDeps): Promise<Session> {
@@ -272,7 +274,7 @@ async function browserSession(opts: SignInOptions, deps: SignInDeps): Promise<Se
     )
   }
   deps.saveKey(apiSecret)
-  return signedIn(apiSecret, me)
+  return signedIn(apiSecret, me, opts.org)
 }
 
 function finalError(failure: FinalFailure, email: string, opts: SignInOptions): SetupError {
@@ -473,7 +475,7 @@ async function emailCodeSession(opts: SignInOptions, deps: SignInDeps): Promise<
     // so this is the only copy of the key, and the runtime has already checked
     // `--org`. Saving first keeps the key when `/v1/me` fails.
     deps.saveKey(apiSecret)
-    return signedIn(apiSecret, await deps.whoami(apiSecret))
+    return signedIn(apiSecret, await deps.whoami(apiSecret), organizationId)
   }
 }
 
@@ -492,7 +494,7 @@ export async function signIn(opts: SignInOptions, deps: SignInDeps = liveSignInD
   if (saved) {
     const me = await whoamiOrNull(deps, saved)
     const mismatch = me === null ? null : savedKeyMismatch(me, opts)
-    if (me !== null && mismatch === null) return signedIn(saved, me)
+    if (me !== null && mismatch === null) return signedIn(saved, me, opts.org)
     if (deps.savedKeyFromEnvironment()) throw environmentKeyError(me, opts)
     if (mismatch !== null) note(mismatch)
   }
