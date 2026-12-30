@@ -89,6 +89,9 @@ describe('promptless setup without a TTY', () => {
               triggers: [],
             })
           case `POST /organizations/${ORG}/onboarding/yc-preview`:
+            if (JSON.parse(raw).claim_token === 'other-workspace') {
+              return reply(200, { status: 'attached', organization_id: null, organization_name: null })
+            }
             if (JSON.parse(raw).claim_token === 'invalid-code') return reply(400, { error: 'claim_token_invalid' })
             return reply(200, { status: 'available', company_name: 'Acme Labs', company_id: '99' })
           case `GET /organizations/${ORG}/onboarding/yc-terms`:
@@ -196,6 +199,13 @@ describe('promptless setup without a TTY', () => {
     const invalid = await runSetup(['--yc-code'], 'invalid-code')
     assert.equal(invalid.exitCode, 1)
     assert.ok(!(invalid.stderr + invalid.stdout).includes('invalid-code'))
+    assert.deepEqual(claims, [])
+  })
+
+  it('offers a workspace switch if the company already used the deal elsewhere', async () => {
+    const run = await runSetup(['--yc-code'], 'other-workspace')
+    assert.equal(run.exitCode, 1)
+    assert.match(run.stderr, /--org <id>.*invitation/)
     assert.deepEqual(claims, [])
   })
 

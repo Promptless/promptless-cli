@@ -43,7 +43,7 @@ export async function reviewYC(session: Session, status: SetupStatus, flags: Set
   const offer = await previewYC(client, orgId, code)
   if (offer.status === 'attached') {
     if (offer.organization_id !== orgId) {
-      throw new SetupError('api_error', 'This deal belongs to another workspace. Ask a teammate for an invitation.')
+      throw new SetupError('api_error', 'This deal belongs to another workspace. Switch to it with --org <id> or ask a teammate for an invitation.')
     }
     done(`YC deal already applied to ${orgName}.`)
     return
