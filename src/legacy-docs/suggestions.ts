@@ -18,6 +18,7 @@ run({
     list: { optional: ['repo', 'status'] },
     get: { optional: target, suggestionTarget: true },
     record: { optional: [...branch, ...details, 'assignees', 'pr_url', 'trigger'] },
+    'set-labels': { required: ['labels'], optional: target, suggestionTarget: true },
     create: { required: [...branch, ...details], optional: [...publication, 'link_pr_url'] },
     update: { required: branch, optional: [...details, ...publication, 'docs_pr_url', 'cross_link', 'cross_link_reason'] },
     close: { required: ['trigger_handle', 'reason', 'suggestions'], optional: ['superseded_by'] },

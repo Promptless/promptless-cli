@@ -289,6 +289,7 @@ For suggestions, the available operations depend on the session.
   Dispatch handles `close` and `merge`.
 - In Gen7, Workers use `record` after pushing a branch or opening a PR or MR.
   The last teammate to record it takes responsibility for upkeep.
+  `set-labels` replaces a suggestion's labels, even after it closes, and selects it the same way as `get`.
 
 In either environment, use `--suggestion-id ID` or `--repo OWNER/NAME --branch NAME`
 with `get`, `threads list`, `comments post` and `threads set-resolved`.
