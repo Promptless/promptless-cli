@@ -33,5 +33,13 @@ jobs:
           node dist/legacy-doc-triggers.js --help
           node dist/legacy-doc-notifications.js --help
           node dist/promptless-comms.js releases --help
+      - name: Verify npx selects the Promptless CLI for setup
+        run: |
+          tmp=$(mktemp -d)
+          npm pack --ignore-scripts --pack-destination "$tmp"
+          node dist/cli.js setup --help > "$tmp/setup-help"
+          cd "$tmp"
+          npx --offline -y ./*.tgz setup --help > npx-help
+          diff -u setup-help npx-help
       # promptless.ai's CLI reference is generated from this export.
       - run: npm run export:reference
