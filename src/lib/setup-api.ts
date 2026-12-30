@@ -20,6 +20,11 @@ export const PR_LIFECYCLE_EVENTS: readonly PrLifecycleEvent[] = ['opened', 'firs
 export interface SetupEntitlements {
   trial_end: string | null
   card_on_file: boolean
+  /**
+   * The longer trial a YC company without a card can still get, or null. It adds a card to get it, or books a
+   * call when `needs_call` says that checkout can't sell the plan it needs.
+   */
+  yc_trial: { ends_at: string; needs_call: boolean } | null
 }
 
 export type YCPreview =
@@ -27,6 +32,7 @@ export type YCPreview =
   | { status: 'no_match' }
   | { status: 'attached'; organization_id: string | null }
 
+/** `trial_end` is when the trial ends after the claim. It is past when the trial already ended. */
 export type YCTerms = { status: 'new' } | { status: 'trial'; trial_end: string } | { status: 'review' }
 
 export interface InstalledRepo {

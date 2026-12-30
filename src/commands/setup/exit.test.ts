@@ -1,8 +1,9 @@
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 
-import { buildExitBlock, formatTrialEnd, renderExitBlock } from './exit'
+import { buildExitBlock, renderExitBlock } from './exit'
 import type { ExitBlockInput } from './exit'
+import { formatTrialEnd } from './trial'
 
 const APP = 'https://app.example.test'
 const API = 'https://api.example.test'
@@ -12,7 +13,7 @@ const BASE: ExitBlockInput = {
   apiBaseUrl: API,
   docsRepo: 'acme/docs',
   sourceRepos: ['acme/api', 'acme/web'],
-  entitlements: { trial_end: null, card_on_file: false },
+  entitlements: { trial_end: null, card_on_file: false, yc_trial: null },
   backfillTriggerKey: null,
 }
 
@@ -33,7 +34,7 @@ describe('buildExitBlock', () => {
   })
 
   it('adds the trial line while trialing', () => {
-    const input: ExitBlockInput = { ...BASE, entitlements: { card_on_file: false, trial_end: '2099-10-15T00:00:00+00:00' } }
+    const input: ExitBlockInput = { ...BASE, entitlements: { card_on_file: false, trial_end: '2099-10-15T00:00:00+00:00', yc_trial: null } }
     assert.deepEqual(kinds(input).slice(0, 3), ['headline', 'dashboard', 'trial'])
     const trial = lineOf(input, 'trial')
     assert.ok(trial.includes(formatTrialEnd('2099-10-15T00:00:00+00:00')))
@@ -41,9 +42,20 @@ describe('buildExitBlock', () => {
   })
 
   it('omits expired trials and only asks for a missing card', () => {
-    assert.equal(kinds({ ...BASE, entitlements: { card_on_file: false, trial_end: '2000-01-01T00:00:00Z' } }).includes('trial'), false)
-    const active = { ...BASE, entitlements: { card_on_file: true, trial_end: '2099-01-01T00:00:00Z' } }
+    assert.equal(kinds({ ...BASE, entitlements: { card_on_file: false, trial_end: '2000-01-01T00:00:00Z', yc_trial: null } }).includes('trial'), false)
+    const active = { ...BASE, entitlements: { card_on_file: true, trial_end: '2099-01-01T00:00:00Z', yc_trial: null } }
     assert.equal(lineOf(active, 'trial').includes('Add a card'), false)
+  })
+
+  it('tells a YC company how to get its longer trial, also after the first one ended', () => {
+    for (const trial_end of ['2000-01-01T00:00:00Z', '2099-01-01T00:00:00Z']) {
+      for (const [needs_call, link] of [[false, `${APP}/onboarding/plan`], [true, 'https://promptless.ai/meet']] as const) {
+        const yc_trial = { ends_at: '2099-03-18T00:00:00Z', needs_call }
+        const trial = lineOf({ ...BASE, entitlements: { trial_end, card_on_file: false, yc_trial } }, 'trial')
+        assert.ok(trial.includes(formatTrialEnd(trial_end)) && trial.includes('18 Mar 2099'), trial)
+        assert.ok(trial.endsWith(link), trial)
+      }
+    }
   })
 
   it('links backfill progress and drops the merge-a-PR step once a backfill started', () => {

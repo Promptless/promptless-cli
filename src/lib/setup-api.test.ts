@@ -41,7 +41,7 @@ const ORG = 'org_abc'
 
 const STATUS: SetupStatus = {
   onboarding_completed: false,
-  entitlements: { trial_end: null, card_on_file: false },
+  entitlements: { trial_end: null, card_on_file: false, yc_trial: null },
   yc_pending: false,
   yc: false,
   github: {

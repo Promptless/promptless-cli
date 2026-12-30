@@ -12,6 +12,7 @@ import { fileURLToPath } from 'node:url'
 import { KEY_TYPE, encryptApiKey } from '../../lib/auth/keypair'
 import { ERROR_LINE_PREFIX } from '../../lib/errors'
 import { SETUP_COMMAND } from './pause'
+import type { SetupEntitlements } from '../../lib/setup-api'
 
 // The setup command as a process without a TTY, against a fake runtime: the
 // first run sends the code and pauses, the second checks the code, saves the
@@ -38,6 +39,11 @@ describe('promptless setup without a TTY', () => {
   let apiBaseUrl: string
   let configDir: string
   const requests: string[] = []
+  const TRIAL_TERMS: { status: string; trial_end?: string } = { status: 'trial', trial_end: '2099-10-15T00:00:00Z' }
+  const NO_TRIAL: SetupEntitlements = { trial_end: null, card_on_file: false, yc_trial: null }
+  let terms = TRIAL_TERMS
+  /** What setup/status reports once a deal was claimed. */
+  let afterClaim = NO_TRIAL
   let pending = false
   let multiple = false
   let failure: { route: string; status: number; code: string } | null = null
@@ -86,7 +92,7 @@ describe('promptless setup without a TTY', () => {
           case `GET /organizations/${ORG}/setup/status`:
             return reply(200, {
               onboarding_completed: false,
-              entitlements: { trial_end: null, card_on_file: false },
+              entitlements: claims.length > 0 ? afterClaim : NO_TRIAL,
               yc_pending: pending,
               yc: false,
               github: { connected: false, installations: [], pending_approval: [] },
@@ -101,7 +107,7 @@ describe('promptless setup without a TTY', () => {
             return reply(200, { status: 'available', company_name: 'Acme Labs', company_id: '99', requires_workspace_choice: multiple })
           case `GET /organizations/${ORG}/onboarding/yc-terms`:
             if (!isAdmin) return reply(403, { detail: 'Admin required' })
-            return reply(200, { status: 'trial', trial_end: '2099-10-15T00:00:00Z' })
+            return reply(200, terms)
           case `POST /organizations/${ORG}/onboarding/claim-yc`:
             claims.push(JSON.parse(raw))
             return reply(200, { claimed: true })
@@ -177,11 +183,36 @@ describe('promptless setup without a TTY', () => {
     assert.deepEqual(claims, [])
     const run = await runSetup(['--no-browser'])
     assert.equal(run.exitCode, 3)
-    assert.match(run.stderr, /YC deal applied.*15 Oct 2099/)
+    assert.match(run.stderr, /YC deal applied[\s\S]*Free until 15 Oct 2099/)
     assert.match(run.stdout, /GitHub App/)
     assert.equal(nextLine(run.stdout), `${SETUP_COMMAND} --no-browser`)
     assert.deepEqual(claims.splice(0), [{ company_id: '99', claim_token: null }])
     pending = false
+  })
+
+  it('shows the free period that the claim really gave', async () => {
+    pending = true
+    const offer = { ends_at: '2099-12-30T00:00:00Z', needs_call: false }
+    const cases = [
+      { terms: { status: 'trial', trial_end: '2099-10-15T00:00:00Z' }, yc_trial: offer, shown: /ends 15 Oct 2099.*30 Dec 2099.*onboarding\/plan/ },
+      { terms: { status: 'trial', trial_end: '2020-10-15T00:00:00Z' }, yc_trial: offer, shown: /ended 15 Oct 2020.*30 Dec 2099/ },
+      { terms: { status: 'trial', trial_end: '2020-10-15T00:00:00Z' }, yc_trial: { ...offer, needs_call: true }, shown: /30 Dec 2099.*promptless\.ai\/meet/ },
+      { terms: { status: 'new' }, yc_trial: null, shown: /90 days free when you add a card/ },
+    ]
+    try {
+      for (const { shown, yc_trial, ...given } of cases) {
+        terms = given.terms
+        afterClaim = { trial_end: given.terms.trial_end ?? null, card_on_file: false, yc_trial }
+        const run = await runSetup(['--no-browser'])
+        assert.equal(run.exitCode, 3)
+        assert.match(run.stderr, shown)
+        claims.splice(0)
+      }
+    } finally {
+      pending = false
+      terms = TRIAL_TERMS
+      afterClaim = NO_TRIAL
+    }
   })
 
   it('needs an explicit destination before consuming a deal when several workspaces qualify', async () => {

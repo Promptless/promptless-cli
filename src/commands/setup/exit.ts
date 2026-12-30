@@ -1,4 +1,5 @@
 import type { SetupEntitlements } from '../../lib/setup-api'
+import { describeTrial } from './trial'
 
 // The exit block: a short summary printed to stdout in the normal scrollback,
 // so it stays after the prompts are gone. Shape from PostHog's exit line (MIT,
@@ -21,17 +22,7 @@ export interface ExitLine {
   text: string
 }
 
-/** `15 Oct 2026`, in UTC so the date matches the stored trial end. */
-export function formatTrialEnd(iso: string): string {
-  return new Intl.DateTimeFormat('en-GB', {
-    day: 'numeric',
-    month: 'short',
-    year: 'numeric',
-    timeZone: 'UTC',
-  }).format(new Date(iso))
-}
-
-/** Assemble the exit block. The trial line appears only while the organization is trialing. */
+/** Assemble the exit block. The trial line appears while a trial runs, or when a YC company can still get a longer one. */
 export function buildExitBlock(input: ExitBlockInput): ExitLine[] {
   const watched = input.sourceRepos === 'all' ? 'every repository the GitHub App can see' : input.sourceRepos.join(', ')
   const lines: ExitLine[] = [
@@ -42,13 +33,8 @@ export function buildExitBlock(input: ExitBlockInput): ExitLine[] {
     { kind: 'dashboard', text: `Dashboard: ${input.appBaseUrl}/configuration` },
   ]
 
-  const { trial_end, card_on_file } = input.entitlements
-  if (trial_end && Date.parse(trial_end) > Date.now()) {
-    lines.push({
-      kind: 'trial',
-      text: `Free trial ends ${formatTrialEnd(trial_end)}.${card_on_file ? '' : ` Add a card at ${input.appBaseUrl}/onboarding/plan`}`,
-    })
-  }
+  const trial = describeTrial(input.entitlements, input.appBaseUrl)
+  if (trial !== null) lines.push({ kind: 'trial', text: trial })
   if (input.backfillTriggerKey !== null) {
     lines.push({
       kind: 'backfill',
