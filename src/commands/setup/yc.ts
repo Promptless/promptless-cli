@@ -1,12 +1,12 @@
 import { isCancel, password } from '@clack/prompts'
-import { ApiError } from '../../lib/api'
-import { claimYC, getYCTerms, previewYC } from '../../lib/setup-api'
+import { APP_BASE_URL, ApiError } from '../../lib/api'
+import { claimYC, getSetupStatus, getYCTerms, previewYC } from '../../lib/setup-api'
 import type { SetupStatus } from '../../lib/setup-api'
 import type { SetupFlags } from './args'
-import { formatTrialEnd } from './exit'
 import type { Session } from './login'
 import { SetupError, done, warn } from './output'
 import { SetupPause } from './pause'
+import { describeAppliedDeal } from './trial'
 
 /** Never accept the bearer code in argv, a saved config, or a resume command. */
 async function readYCCode(interactive: boolean): Promise<string> {
@@ -86,6 +86,9 @@ async function applyToWorkspace(session: Session, code: string | null): Promise<
 
   const result = await claimYC(client, orgId, offer.company_id, code)
   if (result.claimed !== true) throw changed()
-  const trial = terms.status === 'new' ? '90 days free' : `Free until ${formatTrialEnd(terms.trial_end)}`
-  done(`YC deal applied to ${orgName}. ${trial}, then 30% off the first 12 paid months.`)
+  // The deal is applied, so a failed read only costs the extra detail. A later step reports a lasting failure.
+  const applied = await getSetupStatus(client, orgId).catch(() => null)
+  done(`YC deal applied to ${orgName}. It takes 30% off the first 12 paid months.`)
+  const trial = describeAppliedDeal(terms, applied?.entitlements ?? null, APP_BASE_URL)
+  if (trial !== null) done(trial)
 }
