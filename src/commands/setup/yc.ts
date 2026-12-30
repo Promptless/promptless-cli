@@ -5,7 +5,8 @@ import type { SetupStatus } from '../../lib/setup-api'
 import type { SetupFlags } from './args'
 import { formatTrialEnd } from './exit'
 import type { Session } from './login'
-import { SetupError, done } from './output'
+import { SetupError, done, warn } from './output'
+import { SetupPause } from './pause'
 
 /** Never accept the bearer code in argv, a saved config, or a resume command. */
 async function readYCCode(interactive: boolean): Promise<string> {
@@ -35,8 +36,22 @@ const changed = () => new SetupError('api_error', 'The workspace or YC deal chan
 /** Apply a verified match or supplied promo code before setup starts configuring GitHub. */
 export async function applyYC(session: Session, status: SetupStatus, flags: SetupFlags, interactive: boolean): Promise<void> {
   if (flags.skipYC || (!flags.ycCode && !status.yc_pending)) return
-  const { client, orgId, orgName } = session
   const code = flags.ycCode ? await readYCCode(interactive) : null
+  try {
+    await applyToWorkspace(session, code, flags.org)
+  } catch (error) {
+    // A definitive denial must not block ordinary setup. Keep transient errors retryable before setup finishes.
+    if (code === null && error instanceof ApiError && error.status === 409 &&
+        ['existing_billing_terms', 'call_required', 'company_unresolved', 'benefit_claimed_elsewhere', 'org_benefit_conflict'].includes(error.code ?? '')) {
+      warn(`YC pricing wasn't applied. ${error.message} Continuing setup.`)
+      return
+    }
+    throw error
+  }
+}
+
+async function applyToWorkspace(session: Session, code: string | null, selectedOrg: string | null): Promise<void> {
+  const { client, orgId, orgName } = session
   const offer = await previewYC(client, orgId, code)
   if (offer.status === 'attached') {
     if (offer.organization_id !== orgId) {
@@ -48,15 +63,26 @@ export async function applyYC(session: Session, status: SetupStatus, flags: Setu
   if (offer.status !== 'available' || typeof offer.company_id !== 'string' || !/^[1-9][0-9]*$/.test(offer.company_id)) {
     throw changed()
   }
+  if (offer.requires_workspace_choice !== false && selectedOrg !== orgId) {
+    throw new SetupPause([
+      `You administer multiple workspaces. Choose which one should get the YC deal with --org. The current workspace is ${orgName} (${orgId}).`,
+      'Only one workspace can use the deal. You can continue without it with --skip-yc.',
+      ...(code ? ['Provide the promo code again when you run setup with --org.'] : []),
+    ], { add: { name: '--org', placeholder: '<id>' } })
+  }
   const terms = await getYCTerms(client, orgId).catch((error: unknown) => {
     if (error instanceof ApiError && error.status === 403) {
       throw new SetupError('admin_required', 'Ask a workspace admin to apply the YC deal in Settings → Billing.')
     }
     throw error
   })
-  if (terms.status !== 'new' && terms.status !== 'trial') {
-    throw new SetupError('api_error', 'Contact Promptless to review billing before applying the YC deal. Use --skip-yc to continue setup.')
+  if (terms.status === 'review') {
+    const reason = 'Contact Promptless to review billing before applying the YC deal.'
+    if (code !== null) throw new SetupError('api_error', reason)
+    warn(`YC pricing wasn't applied. ${reason} Continuing setup.`)
+    return
   }
+  if (terms.status !== 'new' && terms.status !== 'trial') throw changed()
 
   const result = await claimYC(client, orgId, offer.company_id, code)
   if (result.claimed !== true) throw changed()

@@ -34,7 +34,7 @@ options:
   --browser                 Sign in on the Promptless sign-in page instead of with an
                             emailed code. Not with --email or --code.
   --yc-code                 Apply a YC promo code at a hidden prompt or from stdin.
-  --skip-yc                 Continue without applying the YC deal.
+  --skip-yc                 Skip the deal. Applying later may need billing review.
   --docs-repo <owner/repo>  Use this documentation repository instead of asking.
   --source-repo <owner/repo>
                             Update the docs when a pull request merges here. Repeat for
@@ -65,8 +65,9 @@ description:
   that \`promptless login\` uses.
 
   If your verified email matches a YC deal, setup applies it automatically
-  to the selected workspace for an admin. With a different address, use
-  --yc-code. In an agent session, provide the code on stdin once.
+  if you administer one workspace. If you administer several, use --org to
+  choose one. With another address, use --yc-code. In an agent session,
+  provide the code on stdin. Apply it before finishing setup.
 
   Running setup again skips every step that is already done.
 
@@ -177,7 +178,7 @@ async function runScreens(flags: SetupFlags, interactive: boolean, state: RunSta
 
 /** Print what the run needs and the `Next:` command on stdout, and exit 3. */
 function pause(paused: SetupPause, args: SetupArg[], state: RunState): never {
-  if (state.signedIn) args = args.filter(arg => arg.name !== '--yc-code')
+  if (state.signedIn && paused.change.add?.name !== '--org') args = args.filter(arg => arg.name !== '--yc-code')
   process.stdout.write(`\n${renderPause(paused, args, state.signedIn)}`)
   process.exit(3)
 }

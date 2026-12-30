@@ -39,6 +39,8 @@ describe('promptless setup without a TTY', () => {
   let configDir: string
   const requests: string[] = []
   let pending = false
+  let multiple = false
+  let failure: { route: string; status: number; code: string } | null = null
   let isAdmin = true
   const claims: unknown[] = []
 
@@ -52,6 +54,9 @@ describe('promptless setup without a TTY', () => {
         const reply = (status: number, body: unknown): void => {
           res.writeHead(status, { 'Content-Type': 'application/json' })
           res.end(JSON.stringify(body))
+        }
+        if (failure && key.endsWith('/' + failure.route)) {
+          return reply(failure.status, failure.status === 200 ? { status: failure.code } : { error: failure.code })
         }
         switch (key) {
           case 'POST /v1/auth/email-code':
@@ -93,7 +98,7 @@ describe('promptless setup without a TTY', () => {
               return reply(200, { status: 'attached', organization_id: null, organization_name: null })
             }
             if (JSON.parse(raw).claim_token === 'invalid-code') return reply(400, { error: 'claim_token_invalid' })
-            return reply(200, { status: 'available', company_name: 'Acme Labs', company_id: '99' })
+            return reply(200, { status: 'available', company_name: 'Acme Labs', company_id: '99', requires_workspace_choice: multiple })
           case `GET /organizations/${ORG}/onboarding/yc-terms`:
             if (!isAdmin) return reply(403, { detail: 'Admin required' })
             return reply(200, { status: 'trial', trial_end: '2099-10-15T00:00:00Z' })
@@ -177,6 +182,66 @@ describe('promptless setup without a TTY', () => {
     assert.equal(nextLine(run.stdout), `${SETUP_COMMAND} --no-browser`)
     assert.deepEqual(claims.splice(0), [{ company_id: '99', claim_token: null }])
     pending = false
+  })
+
+  it('needs an explicit destination before consuming a deal when several workspaces qualify', async () => {
+    pending = true
+    multiple = true
+    try {
+      for (const args of [[], ['--yc-code']]) {
+        const choose = await runSetup(args, 'private-code')
+        assert.equal(choose.exitCode, 3)
+        assert.equal(nextLine(choose.stdout), [SETUP_COMMAND, ...args, '--org <id>'].join(' '))
+        assert.ok(!(choose.stderr + choose.stdout).includes('private-code'))
+        assert.deepEqual(claims, [])
+      }
+      const selected = await runSetup(['--org', ORG])
+      assert.match(selected.stdout, /GitHub App/)
+      assert.deepEqual(claims.splice(0), [{ company_id: '99', claim_token: null }])
+    } finally {
+      pending = false
+      multiple = false
+    }
+  })
+
+  it('continues to GitHub on definitive automatic denials and stops for an explicit code', async () => {
+    pending = true
+    try {
+      for (const [route, status, code] of [
+        ['yc-preview', 409, 'company_unresolved'],
+        ['yc-terms', 409, 'existing_billing_terms'],
+        ['yc-terms', 200, 'review'],
+        ['claim-yc', 409, 'call_required'],
+      ] as const) {
+        failure = { route, status, code }
+        const run = await runSetup([])
+        assert.match(run.stderr, /YC pricing wasn't applied/)
+        assert.match(run.stdout, /GitHub App/)
+        const explicit = await runSetup(['--yc-code'], 'private-code')
+        assert.equal(explicit.exitCode, 1)
+        assert.ok(!(explicit.stderr + explicit.stdout).includes('private-code'))
+      }
+      assert.deepEqual(claims, [])
+    } finally {
+      failure = null
+      pending = false
+    }
+  })
+
+  it('keeps transient errors retryable before setup finishes', async () => {
+    pending = true
+    try {
+      for (const [status, code] of [[409, 'billing_busy'], [429, 'rate_limited'], [503, 'call_required']] as const) {
+        failure = { route: 'claim-yc', status, code }
+        const run = await runSetup([])
+        assert.equal(run.exitCode, 1)
+        assert.doesNotMatch(run.stdout, /GitHub App/)
+      }
+      assert.deepEqual(claims, [])
+    } finally {
+      failure = null
+      pending = false
+    }
   })
 
   it('uses a YC code once via stdin and keeps it out of output and resume commands', async () => {

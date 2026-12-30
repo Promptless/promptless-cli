@@ -23,7 +23,7 @@ export interface SetupEntitlements {
 }
 
 export type YCPreview =
-  | { status: 'available'; company_id: string; company_name: string | null }
+  | { status: 'available'; company_id: string; company_name: string | null; requires_workspace_choice: boolean }
   | { status: 'no_match' }
   | { status: 'attached'; organization_id: string | null }
 
