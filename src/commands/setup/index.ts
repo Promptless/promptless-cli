@@ -2,7 +2,7 @@ import { API_BASE_URL, APP_BASE_URL, ApiError, AuthError, NetworkError } from '.
 import { emitError } from '../../lib/errors'
 import type { ErrorLine } from '../../lib/errors'
 import { getSetupStatus } from '../../lib/setup-api'
-import { reviewYC } from './yc'
+import { applyYC } from './yc'
 import { readOriginGitHubRepo } from '../../lib/git-remote'
 import { parseSetupArgs } from './args'
 import type { SetupArg, SetupFlags } from './args'
@@ -33,8 +33,7 @@ options:
                             owner, else the email's local part.
   --browser                 Sign in on the Promptless sign-in page instead of with an
                             emailed code. Not with --email or --code.
-  --yc-code                 Read a YC code at a hidden prompt or from stdin.
-  --apply-yc <org:company>  Confirm the workspace and company shown during review.
+  --yc-code                 Apply a YC promo code at a hidden prompt or from stdin.
   --skip-yc                 Continue without applying the YC deal.
   --docs-repo <owner/repo>  Use this documentation repository instead of asking.
   --source-repo <owner/repo>
@@ -65,9 +64,9 @@ description:
   repository; the only local file it writes is the API key in the config file
   that \`promptless login\` uses.
 
-  If your verified email matches a YC deal, confirm the company and workspace
-  before applying it. With a different address, use --yc-code. In an agent
-  session, provide the code on stdin for both review and confirmation.
+  If your verified email matches a YC deal, setup applies it automatically
+  to the selected workspace for an admin. With a different address, use
+  --yc-code. In an agent session, provide the code on stdin once.
 
   Running setup again skips every step that is already done.
 
@@ -109,7 +108,6 @@ function fail(err: unknown): never {
 interface RunState {
   /** True once a working key is saved, so a pause drops `--email` and `--code`. */
   signedIn: boolean
-  reviewedYC: boolean
 }
 
 async function runScreens(flags: SetupFlags, interactive: boolean, state: RunState): Promise<void> {
@@ -132,8 +130,7 @@ async function runScreens(flags: SetupFlags, interactive: boolean, state: RunSta
   })
   state.signedIn = true
   const initial = await getSetupStatus(session.client, session.orgId)
-  await reviewYC(session, initial, flags, interactive)
-  state.reviewedYC = true
+  await applyYC(session, initial, flags, interactive)
   const status = await connectGitHub(session, flags.openBrowser, interactive, initial)
   const docs = await findDocsRepo(session, status, flags.docsRepo, cwdRepo, interactive)
   const sources = await chooseSourceRepos(status, docs.repo, docs.existing, flags.sourceRepos, cwdRepo, interactive)
@@ -180,7 +177,7 @@ async function runScreens(flags: SetupFlags, interactive: boolean, state: RunSta
 
 /** Print what the run needs and the `Next:` command on stdout, and exit 3. */
 function pause(paused: SetupPause, args: SetupArg[], state: RunState): never {
-  if (state.reviewedYC) args = args.filter(arg => arg.name !== '--apply-yc' && arg.name !== '--yc-code')
+  if (state.signedIn) args = args.filter(arg => arg.name !== '--yc-code')
   process.stdout.write(`\n${renderPause(paused, args, state.signedIn)}`)
   process.exit(3)
 }
@@ -201,7 +198,7 @@ export function runSetup(argv: string[]): never {
   }
 
   const interactive = process.stdin.isTTY === true && process.stderr.isTTY === true
-  const state: RunState = { signedIn: false, reviewedYC: false }
+  const state: RunState = { signedIn: false }
   void runScreens(flags, interactive, state).then(
     () => process.exit(0),
     (err: unknown) => (err instanceof SetupPause ? pause(err, args, state) : fail(err)),

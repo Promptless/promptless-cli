@@ -18,7 +18,6 @@ export interface SetupFlags {
   openBrowser: boolean
   backfill: boolean
   ycCode: boolean
-  applyYC: string | null
   skipYC: boolean
 }
 
@@ -33,7 +32,6 @@ export type ParsedArgs = { kind: 'help' } | { kind: 'run'; flags: SetupFlags; ar
 
 const REPO_PATTERN = /^[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?\/[A-Za-z0-9._-]+$/
 const VALUE_FLAGS = new Set([
-  '--apply-yc',
   '--org',
   '--docs-repo',
   '--source-repo',
@@ -108,7 +106,6 @@ export function parseSetupArgs(argv: string[]): ParsedArgs {
     openBrowser: true,
     backfill: false,
     ycCode: false,
-    applyYC: null,
     skipYC: false,
   }
   const args: SetupArg[] = []
@@ -148,10 +145,6 @@ export function parseSetupArgs(argv: string[]): ParsedArgs {
     args.push({ name, value })
 
     switch (name) {
-      case '--apply-yc':
-        if (!/^[a-zA-Z0-9_-]+:[1-9][0-9]*$/.test(value)) throw badArguments('--apply-yc needs the workspace and company IDs from the review.')
-        flags.applyYC = value
-        break
       case '--org':
         flags.org = value
         break
@@ -176,7 +169,7 @@ export function parseSetupArgs(argv: string[]): ParsedArgs {
     }
   }
 
-  if (flags.skipYC && (flags.applyYC || flags.ycCode)) throw badArguments('Choose --skip-yc or review the deal.')
+  if (flags.skipYC && flags.ycCode) throw badArguments('Choose --skip-yc or --yc-code.')
   if (flags.code !== null && flags.email === null) throw badArguments('--code needs --email')
   if (flags.browser && (flags.email !== null || flags.code !== null)) {
     throw badArguments('--browser signs in on the web page, so it does not take --email or --code')

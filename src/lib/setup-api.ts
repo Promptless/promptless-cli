@@ -231,12 +231,12 @@ export function previewYC(client: SetupClient, orgId: string, code: string | nul
   return request('POST', `${orgPath(orgId)}/onboarding/yc-preview`, { ...client, body: { claim_token: code } })
 }
 
-/** Read the selected workspace’s trial terms before asking for confirmation. */
+/** Read the selected workspace’s trial terms before applying the deal. */
 export function getYCTerms(client: SetupClient, orgId: string): Promise<YCTerms> {
   return request('GET', `${orgPath(orgId)}/onboarding/yc-terms`, client)
 }
 
-/** Submit the company the admin reviewed with the same proof as the preview. */
+/** Submit the resolved company with the same proof as the preview. */
 export function claimYC(client: SetupClient, orgId: string, companyId: string, code: string | null): Promise<{ claimed: boolean }> {
   return request('POST', `${orgPath(orgId)}/onboarding/claim-yc`, {
     ...client,

@@ -164,38 +164,27 @@ describe('promptless setup without a TTY', () => {
     assert.match(readFileSync(join(configDir, 'env'), 'utf8'), new RegExp(`^PROMPTLESS_CLI_API_SECRET=${KEY}$`, 'm'))
   })
 
-  it('pauses for the admin, pins confirmation to the workspace and company, then resumes GitHub', async () => {
+  it('applies the verified company to the signed-in workspace and proceeds directly to GitHub', async () => {
     pending = true
-    const review = await runSetup(['--no-browser'])
-    assert.equal(review.exitCode, 3)
-    assert.match(review.stdout, /Acme Labs.*Acme .*org_new/)
-    assert.match(review.stdout, /15 Oct 2099/)
-    assert.equal(nextLine(review.stdout), `${SETUP_COMMAND} --no-browser --apply-yc ${ORG}:99`)
-    assert.deepEqual(claims, [])
-    for (const id of ['org_other:99', `${ORG}:100`]) {
-      const changed = await runSetup(['--apply-yc', id])
-      assert.equal(changed.exitCode, 1)
-    }
     const skipped = await runSetup(['--skip-yc'])
     assert.equal(skipped.exitCode, 3)
     assert.match(skipped.stdout, /GitHub App/)
     assert.deepEqual(claims, [])
-    const confirm = await runSetup(['--apply-yc', `${ORG}:99`])
-    assert.equal(confirm.exitCode, 3)
-    assert.equal(nextLine(confirm.stdout), SETUP_COMMAND)
+    const run = await runSetup(['--no-browser'])
+    assert.equal(run.exitCode, 3)
+    assert.match(run.stderr, /YC deal applied.*15 Oct 2099/)
+    assert.match(run.stdout, /GitHub App/)
+    assert.equal(nextLine(run.stdout), `${SETUP_COMMAND} --no-browser`)
     assert.deepEqual(claims.splice(0), [{ company_id: '99', claim_token: null }])
     pending = false
   })
 
-  it('reads a YC code via stdin, never prints it and drops the flags after applying', async () => {
+  it('uses a YC code once via stdin and keeps it out of output and resume commands', async () => {
     const code = 'private-code'
-    const review = await runSetup(['--yc-code'], code)
-    assert.equal(nextLine(review.stdout), `${SETUP_COMMAND} --yc-code --apply-yc ${ORG}:99`)
-    assert.deepEqual(claims, [])
-    const confirm = await runSetup(['--yc-code', '--apply-yc', `${ORG}:99`], code)
-    assert.equal(nextLine(confirm.stdout), SETUP_COMMAND)
+    const run = await runSetup(['--yc-code'], code)
+    assert.equal(nextLine(run.stdout), SETUP_COMMAND)
     assert.deepEqual(claims.splice(0), [{ company_id: '99', claim_token: code }])
-    for (const run of [review, confirm]) assert.ok(!(run.stderr + run.stdout).includes(code))
+    assert.ok(!(run.stderr + run.stdout).includes(code))
     const invalid = await runSetup(['--yc-code'], 'invalid-code')
     assert.equal(invalid.exitCode, 1)
     assert.ok(!(invalid.stderr + invalid.stdout).includes('invalid-code'))
@@ -209,14 +198,16 @@ describe('promptless setup without a TTY', () => {
     assert.deepEqual(claims, [])
   })
 
-  it('requires admin access even when a confirmation is supplied', async () => {
+  it('requires admin access for automatic application', async () => {
+    pending = true
     isAdmin = false
     try {
-      const denied = await runSetup(['--apply-yc', `${ORG}:99`])
+      const denied = await runSetup([])
       assert.equal(denied.exitCode, 1)
       assert.match(denied.stderr, /admin_required/)
       assert.deepEqual(claims, [])
     } finally {
+      pending = false
       isAdmin = true
     }
   })
