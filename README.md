@@ -71,10 +71,11 @@ npx -y @promptless/cli@latest setup
 The command runs these steps in order:
 
 1. **Sign in.** Setup reuses the saved API key when it still works for the email and organization you asked for. Otherwise it asks for your email, prefilled from `git config user.email`, and Promptless emails an 8-digit code to it. Setup asks for the code and signs you in. Each code allows 5 tries, and 10 wrong codes in a row, across codes, lock the email out of sign-in codes for an hour. A new email gets a new account and organization. An account that administers several organizations picks one. An account with two-factor authentication or enterprise SSO signs in on the Promptless sign-in page instead, as `promptless login` does. A key in `PROMPTLESS_CLI_API_SECRET` overrides the key setup saves. When Promptless rejects that key, or it belongs to a different email or organization than the one you asked for, setup stops with `api_key_in_environment` before it sends a code. Unset the variable, then run setup again.
+   If your verified email matches a YC deal, review the company and workspace before applying it. If you used a different address, run `promptless setup --yc-code` and paste the code from your Promptless email at the hidden prompt. You can also apply it later in Settings → Billing.
 2. **Connect GitHub.** When the organization has no GitHub App installation, setup opens the install page and checks every 3 seconds until the installation arrives, for up to 30 minutes. Choose "I can't connect right now" to stop; nothing is changed.
 3. **Find your documentation.** Setup reads the `origin` remote of the current directory, asks Promptless which installed repository holds the docs, and preselects the best match.
 4. **Choose source repositories.** Pick the repositories whose merged pull requests update the docs. The current directory's repository is preselected.
-5. **Review.** Setup shows the resulting `promptless.yaml` and applies it only after you choose Apply. Setup then completes onboarding, which starts the free trial.
+5. **Review.** Setup shows the resulting `promptless.yaml` and applies it only after you choose Apply. Setup then completes onboarding and shows any trial end date.
 6. **First suggestion.** Setup offers to run Promptless on the last 7 days of merged pull requests in the source repositories. It starts the run and does not wait for it.
 
 | Flag | Effect |
@@ -82,6 +83,9 @@ The command runs these steps in order:
 | `--email <address>` | Sign in with this email instead of asking. |
 | `--code <digits>` | The 8-digit code from the sign-in email, instead of asking. Needs `--email`. |
 | `--org <id>` | Run against this organization. An account that administers several organizations names one here instead of choosing from a list. |
+| `--yc-code` | Read the single-use YC code from a hidden prompt or stdin. Keep it out of command arguments and chat. |
+| `--apply-yc <org:company>` | Apply the deal to the workspace named in the review. Only a workspace admin can confirm. |
+| `--skip-yc` | Continue setup without applying the deal. |
 | `--org-name <name>` | Name the organization that setup creates for a new account. The default is the work-email domain (`dev@acme.com` gives `Acme`), else the owner in the git remote, else the part of the email before the `@`. |
 | `--browser` | Sign in on the Promptless sign-in page instead of with an emailed code. Not with `--email` or `--code`. |
 | `--docs-repo <owner/repo>` | Use this documentation repository instead of asking. |
@@ -93,6 +97,8 @@ The command runs these steps in order:
 **What setup writes.** Setup writes nothing to the current repository. Promptless adds one doc collection and one `github_pr` trigger with an explicit repository list to `promptless.yaml` in your organization's Promptless knowledge-base repository. The only local file setup writes is the API key in the `promptless login` config file.
 
 **Running setup again.** Setup skips every step that is already done: a working saved key, an existing GitHub installation, an existing doc collection and pull request trigger, and completed onboarding. A second run on a finished organization changes nothing and prints the dashboard link. To watch more repositories, run it again with `--source-repo`.
+
+**YC deals with an agent.** Setup pauses with exit code 3 when a deal needs confirmation. Ask the admin before running the command with `--apply-yc`. To defer, replace the YC flags with `--skip-yc`. When using `--yc-code`, supply it on stdin for both review and confirmation. Setup discards it after each run.
 
 **Without a terminal.** When stdin or stderr is not a terminal, as under a coding agent, setup never prompts. A run that needs an answer it cannot ask for prints what it needs and a `Next:` line on stdout with the exact command to run, and exits `3`. The command keeps every flag of the run and adds the missing one. It drops `--email` and `--code` once the key is saved. The first run sends the code:
 

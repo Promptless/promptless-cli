@@ -41,7 +41,9 @@ const ORG = 'org_abc'
 
 const STATUS: SetupStatus = {
   onboarding_completed: false,
-  billing: { status: 'trialing', trial_end: '2026-10-15T00:00:00+00:00' },
+  entitlements: { trial_end: null, card_on_file: false },
+  yc_pending: false,
+  yc: false,
   github: {
     connected: true,
     installations: [

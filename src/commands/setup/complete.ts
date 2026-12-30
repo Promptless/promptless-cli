@@ -4,7 +4,7 @@ import type { SetupStatus } from '../../lib/setup-api'
 import type { Session } from './login'
 import { SetupError, done } from './output'
 
-// Screen 6: complete onboarding, which starts the free trial, unless the
+// Screen 6: complete onboarding unless the
 // organization already completed it. Then re-read status for the trial end.
 
 /**

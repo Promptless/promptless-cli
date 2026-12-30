@@ -69,8 +69,8 @@ function pendingOrgs(status: SetupStatus): string[] {
  * Wait until the organization has a GitHub App installation, the user
  * declines, the user cancels, or `timeoutMs` passes.
  */
-export async function runGitHubGate(deps: GateDeps): Promise<GateOutcome> {
-  const initial = await deps.fetchStatus()
+export async function runGitHubGate(deps: GateDeps, initialStatus?: SetupStatus): Promise<GateOutcome> {
+  const initial = initialStatus ?? await deps.fetchStatus()
   if (initial.github.connected) {
     deps.report({ kind: 'already_connected', status: initial })
     return { kind: 'connected', status: initial }
@@ -217,9 +217,9 @@ function explainInstall(): void {
  * An install that waits for admin approval is re-read from GitHub first, because
  * only that read sees the approval.
  */
-async function checkGitHubOnce(session: Session): Promise<SetupStatus> {
+async function checkGitHubOnce(session: Session, initial?: SetupStatus): Promise<SetupStatus> {
   const { client, orgId } = session
-  let status = await getSetupStatus(client, orgId)
+  let status = initial ?? await getSetupStatus(client, orgId)
   if (!status.github.connected && status.github.pending_approval.length > 0) {
     await pullGitHubInstallations(client, orgId)
     status = await getSetupStatus(client, orgId)
@@ -247,9 +247,9 @@ async function checkGitHubOnce(session: Session): Promise<SetupStatus> {
  * @throws SetupPause without a TTY, when the App is not installed.
  * @throws SetupError when the user declines or cancels, or the install does not arrive in 30 minutes.
  */
-export async function connectGitHub(session: Session, openBrowser: boolean, interactive: boolean): Promise<SetupStatus> {
+export async function connectGitHub(session: Session, openBrowser: boolean, interactive: boolean, initial?: SetupStatus): Promise<SetupStatus> {
   step(2, 'Connect GitHub')
-  if (!interactive) return checkGitHubOnce(session)
+  if (!interactive) return checkGitHubOnce(session, initial)
   const { client, orgId } = session
 
   const outcome = await runGitHubGate({
@@ -266,7 +266,7 @@ export async function connectGitHub(session: Session, openBrowser: boolean, inte
     intervalMs: POLL_INTERVAL_MS,
     timeoutMs: POLL_TIMEOUT_MS,
     pullEvery: PULL_EVERY,
-  })
+  }, initial)
 
   switch (outcome.kind) {
     case 'connected':

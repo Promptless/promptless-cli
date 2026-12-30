@@ -28,7 +28,9 @@ interface Recorded {
 function status(overrides: Partial<SetupStatus> = {}, repos: string[] = ['acme/docs', 'acme/api']): SetupStatus {
   return {
     onboarding_completed: false,
-    billing: null,
+    entitlements: { trial_end: null, card_on_file: false },
+    yc_pending: false,
+    yc: false,
     github: {
       connected: true,
       installations: [
