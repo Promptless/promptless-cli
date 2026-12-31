@@ -39,7 +39,7 @@ const citations: Record<string, string> = {
 }
 
 const triggers: Record<string, string> = {
-  history: 'Read earlier triggers for a source review. Defaults to the newest source review trigger held by this session.',
+  history: 'Read what earlier triggers for a pull or merge request decided. Pass --trigger-handle with the trigger you’re deciding, not one of its earlier_triggers. The result holds the triggers received before it for the same pull or merge request.',
   'set-status': 'Set --status processing or completed. On completion, use --resolution for the result and --no-reply-reason when no response is needed. Outcomes are suggestions_created, no_change_needed, needs_input and failed.',
   'fulfill-reply': 'Record exactly one of --fulfillment-reference from a delivered substantive reply or --no-reply-reason explaining why no reply is needed.',
 }
