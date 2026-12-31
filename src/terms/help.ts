@@ -150,10 +150,16 @@ usage:
 input:
   A JSON array of proposals, or a CSV or TSV table with the columns the dashboard's term import
   reads: Term, Concept, Language, Definition, Alternate labels, Rejected labels, Scope note,
-  Owner, Needs decision, Rank, Broader terms, Related terms, Sources, and Products. A JSON
-  proposal has label and, optionally, term_id, language, definition, alt_labels, hidden_labels,
-  scope_note, owner, open_question, rank, broader and related_terms (as labels), sources (each
-  {title, url, quote}), and products (the names of the products the entry applies to).
+  Owner, Needs decision, Rank, Broader terms, Related terms, Sources, Products, Collections,
+  Allowed phrases, and Banned.
+  Collections names the doc collections the entry is limited to: leave it empty for all of them.
+  Allowed phrases lists phrases in which one of the entry's labels is correct, each with another
+  word, such as SAML token for a rejected token. Both take one item per line, or a comma-separated
+  list. Banned is yes when the term itself is one to avoid. Only a table sets these three.
+  A JSON proposal has label and, optionally, term_id, language, definition, alt_labels,
+  hidden_labels, scope_note, owner, open_question, rank, broader and related_terms (as labels),
+  sources (each {title, url, quote}), and products (the names of the products the entry applies
+  to).
   The format is detected from the input: JSON when it starts with [ or {, TSV when its first
   line has a tab, and CSV otherwise. Up to 5 MB.
 
