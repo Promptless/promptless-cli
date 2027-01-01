@@ -155,7 +155,8 @@ input:
   Collections names the doc collections the entry is limited to: leave it empty for all of them.
   Allowed phrases lists phrases in which one of the entry's labels is correct, each with another
   word, such as SAML token for a rejected token. Both take one item per line, or a comma-separated
-  list. Banned is yes when the term itself is one to avoid. Only a table sets these three.
+  list. Banned is yes when the entry has no term to use instead: every label in it is one to
+  avoid. Only a table sets these three.
   A JSON proposal has label and, optionally, term_id, language, definition, alt_labels,
   hidden_labels, scope_note, owner, open_question, rank, broader and related_terms (as labels),
   sources (each {title, url, quote}), and products (the names of the products the entry applies
